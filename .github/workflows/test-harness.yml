@@ -37,7 +37,7 @@ jobs:
             doxtr/reactor:0.1.9 \
             bash -c '
               set -euo pipefail
-              trap 'chown -R "${HOST_UID}:${HOST_GID}" /workspaces/docs/test_harness/_build 2>/dev/null || true' EXIT
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /workspaces/docs/test_harness/_build 2>/dev/null || true'\'' EXIT
               pip install --upgrade \
                 doxtr-theme-core \
                 doxtr-html-theme-core \
