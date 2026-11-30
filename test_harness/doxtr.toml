@@ -1,0 +1,39 @@
+[project]
+name = "doxtr-cli-harness"
+version = "0.3.0"
+source_dir = "source"
+build_dir = "_build"
+latex_name = "doxtr"
+
+[html]
+theme = "doxtr_aubergine"
+downloads_subdir = "_static/downloads"
+
+[pdf]
+light = true
+dark = true
+light_filename = "doxtr-light.pdf"
+dark_filename = "doxtr-dark.pdf"
+copy_to_html_downloads = true
+
+[confluence.release]
+enabled = false
+space_key = "DOCS"
+parent_page = "Doxtr Documentation"
+server_url = "${DOXTR_CONFLUENCE_URL}"
+attach_pdfs = true
+
+[confluence.test]
+enabled = false
+space_key = "DOCSTEST"
+parent_page = "Sandbox Previews"
+server_url = "${DOXTR_CONFLUENCE_URL}"
+attach_pdfs = true
+page_title_prefix = "[TEST] "
+
+[serve]
+default_backend = "auto"
+port = 8008
+host = "127.0.0.1"
+versions_dir = "_build/versions"
+nginx_template = "/etc/nginx/templates/default.template"

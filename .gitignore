@@ -1,0 +1,80 @@
+.DS_Store
+Thumbs.db
+
+# AI agent & task tooling artifacts (never commit)
+.pi/
+.pi-subagents/
+.agents/
+.progress/
+.doto/
+.doto.toml
+skills-lock.json
+
+# Clean public release mirror directory
+master-repo/
+patches/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Testing / lint / type-check caches
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+
+# Sphinx & LaTeX build artifacts
+*.doctrees
+_build/
+*.tex
+*.pdf
+*.log
+*.aux
+*.toc
+*.lof
+*.lot
+*.out
+*.ind
+*.idx
+*.ilg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Test harness build outputs
+test_harness/_build/
+test_harness/build/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

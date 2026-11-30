@@ -1,0 +1,99 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doxtr-cli"
+dynamic = ["version"]
+authors = [{ name = "Jens Frey" }]
+description = "Unified CLI tool for Doxtr documentation release, test staging, and local/container preview serving."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.0",
+    "rich>=13.0",
+    "requests>=2.28",
+    'tomli>=2.0; python_version < "3.11"',
+]
+classifiers = [
+    "Environment :: Console",
+    "Framework :: Sphinx",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Documentation",
+]
+
+[project.optional-dependencies]
+watch = ["watchfiles>=0.20"]
+sphinx = [
+    "sphinx>=7.0",
+    "sphinxcontrib-confluencebuilder>=2.0",
+]
+all = [
+    "doxtr-cli[watch,sphinx]",
+]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "ruff==0.16.9",
+    "mypy>=1.0",
+    "types-requests>=2.28",
+    "sphinx>=7.0",
+]
+
+[project.scripts]
+doxtr = "doxtr_cli.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/doxtr/doxtr-cli"
+Repository = "https://github.com/doxtr/doxtr-cli"
+Issues = "https://github.com/doxtr/doxtr-cli/issues"
+
+[tool.setuptools.packages.find]
+include = ["doxtr_cli*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "doxtr_cli.__version__" }
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["doxtr_cli", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["doxtr_cli"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_return_any = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "tomli",
+    "watchfiles.*",
+    "watchdog.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+
+[tool.coverage.run]
+source = ["doxtr_cli"]
+omit = ["*/test_*", "doxtr_cli/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
