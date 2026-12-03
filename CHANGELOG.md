@@ -2,6 +2,17 @@
 
 All notable changes to `doxtr-cli` are documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **`doxtr preview` Subcommand & Theme Pluggability (`preview.py`)**: Orchestrates multi-format theme preview generation (`--artifacts all|pdf|html|epub`) with `--theme-ext`, `--html-theme`, `--epub-theme`, auto-resolved `--theme-version` from package metadata, draft margin stamp verification (`pdftotext`), and optional busy-page PDF rasterization (`--pdf-pngs` via `pdftoppm`).
+- **Pure-Python Headless Chromium CDP Capture (`screenshot.py`)**: Added zero-Node screenshot capture reusing `DoxtrPreviewServer`, dynamic Chromium discovery (`DOXTR_CHROMIUM_BIN`, `PATH`, Puppeteer/Playwright caches), and stdlib RFC 6455 WebSocket DevTools Protocol control for light & dark HTML and EPUB3 screenshots.
+- **EPUB3 Support (`config.py`, `builders.py`, `server.py`, `cli.py`)**: Added `[epub]` configuration (`enabled`, `theme`, `filename`, `validate_xml`), `--skip-epub` flags on `release`/`test`, EPUB ZIP + XML well-formedness validation (`verify_epub_archive`), and `.xhtml`/`.xml` MIME handling in `DoxtrPreviewServer`.
+- **Subprocess Environment Pluggability**: Extended `default_runner` and `invoke_runner` to pass environment overrides cleanly without breaking two-argument custom test runners.
+
+### Fixed
+- **Dark-Mode PDF Draft Watermarks**: Replaced unused `doxtr_watermark` defines in `run_test()` with `build_draft_defines()`, passing complete `doxtr_draft.*` keys including scheme-aware colors (`#64748B` on light PDFs, `#94A3B8` on dark PDFs) so watermarks remain crisp in dark mode.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

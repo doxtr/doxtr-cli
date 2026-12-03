@@ -16,3 +16,7 @@ html_static_path = ["_static"]
 latex_documents = [
     ("index", "doxtr.tex", "Doxtr CLI Harness", "Doxtr", "manual"),
 ]
+
+epub_basename = "doxtr"
+epub_title = project
+epub_author = author

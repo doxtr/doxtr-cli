@@ -53,6 +53,29 @@ class PdfConfig:
 
 
 @dataclass(frozen=True)
+class EpubConfig:
+    """EPUB3 build & XML validation settings."""
+
+    enabled: bool = False
+    theme: str = ""
+    filename: str = ""
+    validate_xml: bool = True
+
+
+@dataclass(frozen=True)
+class PreviewConfig:
+    """Settings for ``doxtr preview`` artifact & screenshot capture."""
+
+    page: str = "index"
+    pdf_markers: tuple[str, ...] = ()
+    html_viewport_width: int = 1440
+    html_viewport_height: int = 1800
+    epub_viewport_width: int = 820
+    epub_viewport_height: int = 1180
+    device_scale_factor: float = 2.0
+
+
+@dataclass(frozen=True)
 class ConfluenceTargetConfig:
     """Confluence target settings for either ``release`` or ``test``."""
 
@@ -98,6 +121,8 @@ class DoxtrConfig:
     project: ProjectConfig = field(default_factory=ProjectConfig)
     html: HtmlConfig = field(default_factory=HtmlConfig)
     pdf: PdfConfig = field(default_factory=PdfConfig)
+    epub: EpubConfig = field(default_factory=EpubConfig)
+    preview: PreviewConfig = field(default_factory=PreviewConfig)
     confluence: ConfluenceConfig = field(default_factory=ConfluenceConfig)
     serve: ServeConfig = field(default_factory=ServeConfig)
 
@@ -163,6 +188,24 @@ def _as_int(table: Mapping[str, Any], key: str, default: int, section: str) -> i
     if isinstance(val, bool) or not isinstance(val, int):
         raise ConfigError(f"Configuration key '{section}.{key}' must be an integer.")
     return val
+
+
+def _as_float(table: Mapping[str, Any], key: str, default: float, section: str) -> float:
+    val = table.get(key, default)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ConfigError(f"Configuration key '{section}.{key}' must be a number.")
+    return float(val)
+
+
+def _as_str_tuple(
+    table: Mapping[str, Any], key: str, default: tuple[str, ...], section: str
+) -> tuple[str, ...]:
+    if key not in table:
+        return default
+    val = table[key]
+    if not isinstance(val, list) or not all(isinstance(item, str) for item in val):
+        raise ConfigError(f"Configuration key '{section}.{key}' must be a list of strings.")
+    return tuple(val)
 
 
 def _parse_confluence_target(
@@ -255,6 +298,8 @@ def load_config(
     project_tbl = _as_table(raw.get("project"), "project")
     html_tbl = _as_table(raw.get("html"), "html")
     pdf_tbl = _as_table(raw.get("pdf"), "pdf")
+    epub_tbl = _as_table(raw.get("epub"), "epub")
+    preview_tbl = _as_table(raw.get("preview"), "preview")
     conf_tbl = _as_table(raw.get("confluence"), "confluence")
     conf_release_tbl = _as_table(conf_tbl.get("release"), "confluence.release")
     conf_test_tbl = _as_table(conf_tbl.get("test"), "confluence.test")
@@ -281,6 +326,40 @@ def load_config(
         light_filename=_as_str(pdf_tbl, "light_filename", "doxtr-light.pdf", "pdf"),
         dark_filename=_as_str(pdf_tbl, "dark_filename", "doxtr-dark.pdf", "pdf"),
         copy_to_html_downloads=_as_bool(pdf_tbl, "copy_to_html_downloads", True, "pdf"),
+    )
+
+    epub = EpubConfig(
+        enabled=_as_bool(epub_tbl, "enabled", False, "epub"),
+        theme=_as_str(epub_tbl, "theme", "", "epub"),
+        filename=_as_str(epub_tbl, "filename", "", "epub"),
+        validate_xml=_as_bool(epub_tbl, "validate_xml", True, "epub"),
+    )
+
+    html_vw = _as_int(preview_tbl, "html_viewport_width", 1440, "preview")
+    html_vh = _as_int(preview_tbl, "html_viewport_height", 1800, "preview")
+    epub_vw = _as_int(preview_tbl, "epub_viewport_width", 820, "preview")
+    epub_vh = _as_int(preview_tbl, "epub_viewport_height", 1180, "preview")
+    for dim_key, dim_val in (
+        ("html_viewport_width", html_vw),
+        ("html_viewport_height", html_vh),
+        ("epub_viewport_width", epub_vw),
+        ("epub_viewport_height", epub_vh),
+    ):
+        if dim_val <= 0:
+            raise ConfigError(f"Invalid preview.{dim_key} {dim_val}. Expected a positive integer.")
+
+    dpr = _as_float(preview_tbl, "device_scale_factor", 2.0, "preview")
+    if dpr <= 0:
+        raise ConfigError(f"Invalid preview.device_scale_factor {dpr}. Expected a positive number.")
+
+    preview = PreviewConfig(
+        page=_as_str(preview_tbl, "page", "index", "preview"),
+        pdf_markers=_as_str_tuple(preview_tbl, "pdf_markers", (), "preview"),
+        html_viewport_width=html_vw,
+        html_viewport_height=html_vh,
+        epub_viewport_width=epub_vw,
+        epub_viewport_height=epub_vh,
+        device_scale_factor=dpr,
     )
 
     confluence = ConfluenceConfig(
@@ -316,6 +395,8 @@ def load_config(
         project=project,
         html=html,
         pdf=pdf,
+        epub=epub,
+        preview=preview,
         confluence=confluence,
         serve=serve,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -12,20 +13,23 @@ import pytest
 import requests
 from click.testing import CliRunner
 
-from doxtr_cli.builders import CommandResult, run_release, run_test
+from doxtr_cli.builders import CommandResult, run_release, run_test, verify_epub_archive
 from doxtr_cli.cli import cli
 from doxtr_cli.config import load_config
 from doxtr_cli.confluence import upload_confluence_attachments
 from doxtr_cli.errors import (
     EXIT_CONFIG_ERROR,
     EXIT_FAILURE,
+    BuildError,
     ConfirmationDeclinedError,
     ConfluenceError,
     MissingBinaryError,
 )
 
 
-def _create_sample_project(root: Path, *, with_release_conf: bool = True) -> Path:
+def _create_sample_project(
+    root: Path, *, with_release_conf: bool = True, with_epub: bool = False
+) -> Path:
     src = root / "source"
     src.mkdir(parents=True)
     (src / "conf.py").write_text(
@@ -34,6 +38,7 @@ def _create_sample_project(root: Path, *, with_release_conf: bool = True) -> Pat
                 "project = 'CliFixture'",
                 "html_theme = 'classic'",
                 "latex_documents = [('index', 'doxtr.tex', 'CliFixture', 'Doxtr', 'manual')]",
+                "epub_basename = 'doxtr'",
             ]
         ),
         encoding="utf-8",
@@ -61,6 +66,12 @@ dark = true
 light_filename = "doxtr-light.pdf"
 dark_filename = "doxtr-dark.pdf"
 copy_to_html_downloads = true
+
+[epub]
+enabled = {"true" if with_epub else "false"}
+theme = ""
+filename = "doxtr.epub"
+validate_xml = true
 
 [confluence.release]
 enabled = {"true" if with_release_conf else "false"}
@@ -105,6 +116,12 @@ def _fake_runner_factory() -> Any:
                 )
             elif builder == "latex":
                 (out_dir / "doxtr.tex").write_text("% tex", encoding="utf-8")
+            elif builder == "epub":
+                epub_file = out_dir / "doxtr.epub"
+                with zipfile.ZipFile(epub_file, "w") as zf:
+                    zf.writestr("mimetype", "application/epub+zip")
+                    zf.writestr("index.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'/>")
+                    zf.writestr("content.opf", "<package/>")
             elif builder == "confluence":
                 (out_dir / "index.conf").write_text("<p>confluence</p>", encoding="utf-8")
         elif exe == "make":
@@ -246,8 +263,12 @@ def test_test_mode_isolation_stamp_and_watermark(tmp_path: Path) -> None:
     latex_cmds = [c for c in report.commands if "-b" in c and c[c.index("-b") + 1] == "latex"]
     assert len(latex_cmds) == 2
     for cmd in latex_cmds:
-        assert any("doxtr_watermark=TEST-STAMP" in arg for arg in cmd)
+        assert not any("doxtr_watermark" in arg for arg in cmd)
         assert any("doxtr_draft.text=TEST-STAMP" in arg for arg in cmd)
+        if "doxtr_color_scheme=dark" in cmd:
+            assert any("doxtr_draft.color=#94A3B8" in arg for arg in cmd)
+        else:
+            assert any("doxtr_draft.color=#64748B" in arg for arg in cmd)
 
     conf_cmds = [c for c in report.commands if "-b" in c and c[c.index("-b") + 1] == "confluence"]
     assert len(conf_cmds) == 1
@@ -310,3 +331,41 @@ def test_cli_exit_codes_info_dry_run_and_declined(tmp_path: Path) -> None:
 
     res_bad_cfg = runner.invoke(cli, ["test", "--config", str(tmp_path / "missing.toml")])
     assert res_bad_cfg.exit_code == EXIT_CONFIG_ERROR
+
+
+def test_epub_release_test_skip_and_xml_validation(tmp_path: Path) -> None:
+    project = _create_sample_project(tmp_path, with_release_conf=False, with_epub=True)
+    cfg = load_config(project_dir=project)
+
+    test_report = run_test(
+        cfg,
+        skip_pdf=True,
+        skip_html=True,
+        skip_confluence=True,
+        runner=_fake_runner_factory(),
+        output_fn=lambda _: None,
+        which_fn=_fake_which,
+    )
+    assert test_report.epub_path is not None and test_report.epub_path.is_file()
+
+    skipped_report = run_release(
+        cfg,
+        skip_pdf=True,
+        skip_html=True,
+        skip_epub=True,
+        skip_confluence=True,
+        runner=_fake_runner_factory(),
+        input_fn=lambda _: "yes",
+        output_fn=lambda _: None,
+        which_fn=_fake_which,
+    )
+    assert skipped_report.epub_path is None
+
+    bad_epub = tmp_path / "broken.epub"
+    with zipfile.ZipFile(bad_epub, "w") as zf:
+        zf.writestr("index.xhtml", "<html><body><broken></body></html>")
+    with pytest.raises(BuildError, match="Malformed XML"):
+        verify_epub_archive(bad_epub)
+
+    with pytest.raises(BuildError, match="Expected entry 'missing.xhtml'"):
+        verify_epub_archive(test_report.epub_path, required_entries=("missing.xhtml",))

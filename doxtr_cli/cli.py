@@ -14,6 +14,7 @@ from .builders import run_release, run_test
 from .config import load_config
 from .errors import EXIT_INTERRUPTED, DoxtrError
 from .git_meta import collect_git_metadata, format_test_stamp, resolve_release_version
+from .preview import run_preview
 from .server import discover_versions, resolve_default_doc_root, serve_documentation
 
 
@@ -73,6 +74,9 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
             "source_dir": str(cfg.source_path),
             "build_dir": str(cfg.build_path),
             "html_theme": cfg.html.theme,
+            "epub_enabled": cfg.epub.enabled,
+            "epub_theme": cfg.epub.theme,
+            "preview_page": cfg.preview.page,
             "default_doc_root": str(default_doc),
             "versions": versions,
         },
@@ -97,6 +101,8 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
     click.echo(f"Source Dir:    {cfg.source_path}")
     click.echo(f"Build Dir:     {cfg.build_path}")
     click.echo(f"HTML Theme:    {cfg.html.theme}")
+    if cfg.epub.enabled:
+        click.echo(f"EPUB Theme:    {cfg.epub.theme or '(default)'}")
 
 
 @cli.command()
@@ -120,6 +126,7 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
 )
 @click.option("--skip-pdf", is_flag=True, help="Skip building light/dark PDFs.")
 @click.option("--skip-html", is_flag=True, help="Skip building HTML output.")
+@click.option("--skip-epub", is_flag=True, help="Skip building EPUB output.")
 @click.option(
     "--skip-confluence", is_flag=True, help="Skip Confluence export and attachment upload."
 )
@@ -135,6 +142,7 @@ def release(
     dry_run: bool,
     skip_pdf: bool,
     skip_html: bool,
+    skip_epub: bool,
     skip_confluence: bool,
     output_dir: Path | None,
 ) -> None:
@@ -145,6 +153,7 @@ def release(
         dry_run=dry_run,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
+        skip_epub=skip_epub,
         skip_confluence=skip_confluence,
         output_dir=output_dir,
         input_fn=input,
@@ -171,6 +180,7 @@ def release(
 @click.option("--dry-run", is_flag=True, help="Print planned test build steps without executing.")
 @click.option("--skip-pdf", is_flag=True, help="Skip building light/dark test PDFs.")
 @click.option("--skip-html", is_flag=True, help="Skip building HTML test site.")
+@click.option("--skip-epub", is_flag=True, help="Skip building EPUB test archive.")
 @click.option("--skip-confluence", is_flag=True, help="Skip Confluence test export.")
 @click.option("--confluence", is_flag=True, help="Force enabling [confluence.test] export.")
 @click.option("--watermark", is_flag=True, help="Apply default 'TEST' PDF watermark.")
@@ -187,6 +197,7 @@ def test(
     dry_run: bool,
     skip_pdf: bool,
     skip_html: bool,
+    skip_epub: bool,
     skip_confluence: bool,
     confluence: bool,
     watermark: bool,
@@ -201,6 +212,7 @@ def test(
         dry_run=dry_run,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
+        skip_epub=skip_epub,
         skip_confluence=skip_confluence,
         enable_confluence=confluence,
         watermark=wm,
@@ -294,6 +306,121 @@ def serve(
         watch=watch,
         output_fn=click.echo,
     )
+
+
+@cli.command()
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to doxtr.toml.",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Documentation project root.",
+)
+@click.option("--theme-ext", default=None, help="Comma-separated theme extension module(s).")
+@click.option("--html-theme", default=None, help="Explicit Sphinx html_theme override.")
+@click.option("--epub-theme", default=None, help="Explicit Sphinx epub_theme override.")
+@click.option("--theme-name", default=None, help="Theme label for margin stamp & version lookup.")
+@click.option("--theme-version", default=None, help="Theme version override for draft stamp.")
+@click.option(
+    "--artifacts",
+    type=click.Choice(["all", "pdf", "html", "epub"]),
+    default="all",
+    show_default=True,
+    help="Artifact set to generate.",
+)
+@click.option(
+    "--out-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output directory for preview artifacts (default: <build_dir>/previews).",
+)
+@click.option("--prefix", default=None, help="Output filename prefix.")
+@click.option("--page", default=None, help="Page stem/path for HTML and EPUB screenshots.")
+@click.option("--draft-text", default=None, help="Custom draft margin stamp template.")
+@click.option("--no-draft", is_flag=True, help="Disable draft margin stamps on preview PDFs.")
+@click.option("--pdf-pngs", is_flag=True, help="Rasterize dense preview PDF pages to PNG.")
+@click.option(
+    "--skip-screenshots",
+    is_flag=True,
+    help="Build HTML/EPUB outputs without capturing headless Chromium screenshots.",
+)
+@click.option(
+    "--chromium",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Explicit path to Chromium/Chrome executable.",
+)
+@click.option("--dry-run", is_flag=True, help="Print planned preview commands without executing.")
+def preview(
+    config_path: Path | None,
+    project_dir: Path | None,
+    theme_ext: str | None,
+    html_theme: str | None,
+    epub_theme: str | None,
+    theme_name: str | None,
+    theme_version: str | None,
+    artifacts: str,
+    out_dir: Path | None,
+    prefix: str | None,
+    page: str | None,
+    draft_text: str | None,
+    no_draft: bool,
+    pdf_pngs: bool,
+    skip_screenshots: bool,
+    chromium: Path | str | None,
+    dry_run: bool,
+) -> None:
+    """Generate theme preview PDFs, EPUBs, and light/dark screenshots."""
+    cfg = load_config(
+        project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
+    )
+    report = run_preview(
+        cfg,
+        theme_ext=theme_ext,
+        html_theme=html_theme,
+        epub_theme=epub_theme,
+        theme_name=theme_name,
+        theme_version=theme_version,
+        artifacts=artifacts,
+        out_dir=out_dir,
+        prefix=prefix,
+        page=page,
+        draft_text=draft_text,
+        no_draft=no_draft,
+        pdf_pngs=pdf_pngs,
+        skip_screenshots=skip_screenshots,
+        chromium=chromium,
+        dry_run=dry_run,
+        output_fn=click.echo,
+    )
+    if not dry_run:
+        generated = [
+            p
+            for p in (
+                report.light_pdf,
+                report.dark_pdf,
+                report.light_pdf_png,
+                report.dark_pdf_png,
+                report.html_light_png,
+                report.html_dark_png,
+                report.epub_path,
+                report.epub_light_png,
+                report.epub_dark_png,
+            )
+            if p is not None
+        ]
+        click.echo(
+            f"Generated {len(generated)} preview artifact(s) for "
+            f"{report.theme_name} v{report.theme_version} in {report.out_dir}:"
+        )
+        for item in generated:
+            click.echo(f"  - {item.name}")
 
 
 def main() -> None:

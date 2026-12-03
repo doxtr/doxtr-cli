@@ -30,6 +30,21 @@ light_filename = "doxtr-light.pdf"
 dark_filename = "doxtr-dark.pdf"
 copy_to_html_downloads = true
 
+[epub]
+enabled = true
+theme = "doxtr_epub_aubergine"
+filename = "doxtr.epub"
+validate_xml = true
+
+[preview]
+page = "showcase"
+pdf_markers = ["Meridian Architecture Highlights", "Release Freeze Window"]
+html_viewport_width = 1280
+html_viewport_height = 1600
+epub_viewport_width = 800
+epub_viewport_height = 1100
+device_scale_factor = 1.5
+
 [confluence.release]
 enabled = true
 space_key = "DOCS"
@@ -64,6 +79,14 @@ nginx_template = "/workspaces/docs/reactor/default.template"
     assert cfg.build_path == (tmp_path / "build").resolve()
     assert cfg.html.theme == "doxtr_aubergine"
     assert cfg.pdf.light_filename == "doxtr-light.pdf"
+    assert cfg.epub.enabled is True
+    assert cfg.epub.theme == "doxtr_epub_aubergine"
+    assert cfg.epub.filename == "doxtr.epub"
+    assert cfg.epub.validate_xml is True
+    assert cfg.preview.page == "showcase"
+    assert cfg.preview.pdf_markers == ("Meridian Architecture Highlights", "Release Freeze Window")
+    assert cfg.preview.html_viewport_width == 1280
+    assert cfg.preview.device_scale_factor == 1.5
     assert cfg.confluence.release.enabled is True
     assert cfg.confluence.release.space_key == "DOCS"
     assert cfg.confluence.release.server_url == "https://wiki.example.org"
@@ -111,6 +134,10 @@ def test_allow_missing_returns_defaults(tmp_path: Path) -> None:
         ("[serve]\ndefault_backend = 'caddy'\n", "Invalid serve.default_backend"),
         ("[serve]\nport = 70000\n", "Invalid serve.port"),
         ("[pdf]\nlight = 'yes'\n", "must be a boolean"),
+        ("[epub]\nenabled = 'yes'\n", "must be a boolean"),
+        ("[preview]\npdf_markers = 'single'\n", "must be a list of strings"),
+        ("[preview]\nhtml_viewport_width = 0\n", "Invalid preview.html_viewport_width"),
+        ("[preview]\ndevice_scale_factor = -1\n", "Invalid preview.device_scale_factor"),
         ("project = 'bad'\n", "must be a TOML table"),
     ],
 )

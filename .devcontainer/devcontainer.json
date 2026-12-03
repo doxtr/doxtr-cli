@@ -1,6 +1,6 @@
 {
     "name": "doxtr-cli-dev",
-    "image": "docker.io/doxtr/reactor:0.1.9",
+    "image": "docker.io/doxtr/reactor:latest",
     "forwardPorts": [
         8008
     ],

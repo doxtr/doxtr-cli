@@ -43,7 +43,7 @@ def main() -> int:
         check=True,
     )
 
-    print("=== 3. doxtr test (light PDF + dark PDF + HTML + PDF bundle) ===")
+    print("=== 3. doxtr test (light PDF + dark PDF + EPUB + HTML + PDF bundle) ===")
     subprocess.run(
         [
             *cmd_prefix,
@@ -58,8 +58,20 @@ def main() -> int:
 
     light_pdf = build_dir / "latex" / "doxtr-light.pdf"
     dark_pdf = build_dir / "latex" / "doxtr-dark.pdf"
+    epub_test = build_dir / "epub-test" / "doxtr.epub"
     assert light_pdf.is_file() and light_pdf.stat().st_size > 1000, f"Missing/empty {light_pdf}"
     assert dark_pdf.is_file() and dark_pdf.stat().st_size > 1000, f"Missing/empty {dark_pdf}"
+    assert epub_test.is_file() and epub_test.stat().st_size > 1000, f"Missing/empty {epub_test}"
+
+    if shutil.which("pdftotext"):
+        for pdf_file in (light_pdf, dark_pdf):
+            txt = subprocess.run(
+                ["pdftotext", "-f", "1", "-l", "1", str(pdf_file), "-"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            assert "TEST" in txt, f"Missing TEST draft stamp in {pdf_file}"
 
     html_test = build_dir / "html-test"
     index_html = (html_test / "index.html").read_text(encoding="utf-8")
@@ -128,6 +140,40 @@ def main() -> int:
         )
     finally:
         server.stop()
+
+    print("=== 6. doxtr preview (light/dark PDF + PNGs + EPUB + HTML/EPUB screenshots) ===")
+    previews_dir = build_dir / "previews"
+    subprocess.run(
+        [
+            *cmd_prefix,
+            "preview",
+            "--project-dir",
+            str(harness_dir),
+            "--theme-name",
+            "doxtr-theme-aubergine",
+            "--artifacts",
+            "all",
+            "--pdf-pngs",
+            "--out-dir",
+            str(previews_dir),
+            "--prefix",
+            "harness-preview",
+        ],
+        check=True,
+    )
+    expected_preview_files = [
+        previews_dir / "harness-preview-light.pdf",
+        previews_dir / "harness-preview-dark.pdf",
+        previews_dir / "harness-preview-light.png",
+        previews_dir / "harness-preview-dark.png",
+        previews_dir / "harness-preview-html-light.png",
+        previews_dir / "harness-preview-html-dark.png",
+        previews_dir / "harness-preview.epub",
+        previews_dir / "harness-preview-epub-light.png",
+        previews_dir / "harness-preview-epub-dark.png",
+    ]
+    for artifact in expected_preview_files:
+        assert artifact.is_file() and artifact.stat().st_size > 500, f"Missing preview artifact: {artifact}"
 
     print("=== ALL HARNESS CHECKS PASSED ===")
     return 0

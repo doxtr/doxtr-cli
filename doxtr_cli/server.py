@@ -555,6 +555,10 @@ class _PreviewRequestHandler(BaseHTTPRequestHandler):
             mime_type = "application/javascript; charset=utf-8"
         elif suffix in {".html", ".htm"}:
             mime_type = "text/html; charset=utf-8"
+        elif suffix == ".xhtml":
+            mime_type = "application/xhtml+xml; charset=utf-8"
+        elif suffix == ".xml":
+            mime_type = "application/xml; charset=utf-8"
         elif mime_type is None:
             mime_type = "application/octet-stream"
 

@@ -25,26 +25,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Pull container image
-        run: docker pull doxtr/reactor:0.1.9
+        run: docker pull doxtr/reactor:latest
 
       - name: Run E2E CLI test harness (PDF, HTML, Nginx, Python Preview)
         run: |
-          docker run --rm \
+          docker run --rm --init --ipc=host \
             -e HOST_UID=$(id -u) \
             -e HOST_GID=$(id -g) \
             -v ${{ github.workspace }}:/workspaces/docs \
             -w /workspaces/docs \
-            doxtr/reactor:0.1.9 \
+            doxtr/reactor:latest \
             bash -c '
               set -euo pipefail
               trap '\''chown -R "${HOST_UID}:${HOST_GID}" /workspaces/docs/test_harness/_build 2>/dev/null || true'\'' EXIT
               pip install --upgrade \
-                doxtr-theme-core \
-                doxtr-html-theme-core \
-                doxtr-theme-aubergine \
-                doxtr-html-theme-aubergine \
-                "doxtr-pdf-theme-core>=2.0.0" \
-                doxtr-pdf-theme-aubergine
+                "doxtr-theme-core>=0.5.0" \
+                "doxtr-html-theme-core>=0.4.1" \
+                "doxtr-theme-aubergine>=0.1.2" \
+                "doxtr-html-theme-aubergine>=0.4.1" \
+                "doxtr-pdf-theme-core>=2.2.0" \
+                "doxtr-pdf-theme-aubergine>=0.3.1" \
+                "doxtr-epub-theme-core>=0.4.0" \
+                "doxtr-epub-theme-aubergine>=0.3.1"
               pip install -e "/workspaces/docs[dev,watch]"
               python test_harness/test_runner.py
               python -m pytest tests/ -v --tb=short
@@ -58,3 +60,5 @@ jobs:
           path: |
             test_harness/_build/html-test/
             test_harness/_build/latex/*.pdf
+            test_harness/_build/epub-test/*.epub
+            test_harness/_build/previews/

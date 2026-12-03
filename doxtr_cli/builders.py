@@ -1,15 +1,19 @@
-"""Build pipeline orchestration for ``doxtr release`` and ``doxtr test``."""
+"""Build pipeline orchestration for ``doxtr release``, ``doxtr test``, and shared builders."""
 
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+import os
 import shutil
 import subprocess
-from collections.abc import Callable
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .config import ConfluenceTargetConfig, DoxtrConfig
 from .confluence import build_confluence_sphinx_cmd, upload_confluence_attachments
@@ -48,6 +52,7 @@ class BuildReport:
     light_pdf: Path | None = None
     dark_pdf: Path | None = None
     html_dir: Path | None = None
+    epub_path: Path | None = None
     manifest_path: Path | None = None
     bundled_pdfs: list[Path] = field(default_factory=list)
     confluence_dir: Path | None = None
@@ -56,12 +61,22 @@ class BuildReport:
     dry_run: bool = False
 
 
-def default_runner(cmd: list[str], cwd: Path) -> CommandResult:
+_EPUB_XML_EXTENSIONS = (".xhtml", ".svg", ".opf", ".xml", ".ncx")
+
+
+def default_runner(
+    cmd: list[str], cwd: Path, *, env: Mapping[str, str] | None = None
+) -> CommandResult:
     """Execute *cmd* in *cwd* and raise :class:`BuildError` on failure."""
+    merged_env = None
+    if env:
+        merged_env = os.environ.copy()
+        merged_env.update(env)
     try:
         proc = subprocess.run(
             cmd,
             cwd=str(cwd),
+            env=merged_env,
             capture_output=True,
             text=True,
             check=False,
@@ -75,6 +90,48 @@ def default_runner(cmd: list[str], cwd: Path) -> CommandResult:
     return CommandResult(
         cmd=cmd, returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr
     )
+
+
+def invoke_runner(
+    runner: CommandRunner,
+    cmd: list[str],
+    cwd: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> CommandResult:
+    """Call *runner* while passing *env* only if *runner* accepts an ``env`` keyword arg."""
+    accepts_env = False
+    if env:
+        try:
+            params = inspect.signature(runner).parameters
+            accepts_env = "env" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (ValueError, TypeError):
+            accepts_env = False
+    if accepts_env:
+        return cast(CommandResult, cast(Any, runner)(cmd, cwd, env=env))
+    return runner(cmd, cwd)
+
+
+def build_draft_defines(
+    text: str,
+    *,
+    scheme: str,
+    date_format: str = "%Y-%m-%d",
+    timezone_name: str = "UTC",
+    font_size: str = r"\large\bfseries\sffamily",
+    color: str | None = None,
+) -> dict[str, str]:
+    """Build scheme-aware ``-D doxtr_draft.*`` overrides for ``doxtr-pdf-theme-core``."""
+    resolved_color = color or ("#94A3B8" if scheme == "dark" else "#64748B")
+    return {
+        "doxtr_draft.text": text,
+        "doxtr_draft.date_format": date_format,
+        "doxtr_draft.timezone": timezone_name,
+        "doxtr_draft.font_size": font_size,
+        "doxtr_draft.color": resolved_color,
+    }
 
 
 def require_binary(name: str, *, which_fn: WhichFn = shutil.which) -> str:
@@ -161,13 +218,16 @@ def _plan_pdf_steps(
     build_root: Path,
     sphinx_bin: str,
     make_bin: str,
-    extra_defines: dict[str, str],
+    extra_defines: Mapping[str, str],
+    out_filename: str | None = None,
 ) -> tuple[Path, Path, list[str], list[str]]:
     dark_flag = "1" if scheme == "dark" else "0"
     latex_dir = build_root / f"latex-{scheme}"
     doctrees_dir = build_root / f"doctrees-latex-{scheme}"
-    out_filename = config.pdf.dark_filename if scheme == "dark" else config.pdf.light_filename
-    final_pdf = build_root / "latex" / out_filename
+    resolved_name = out_filename or (
+        config.pdf.dark_filename if scheme == "dark" else config.pdf.light_filename
+    )
+    final_pdf = build_root / "latex" / resolved_name
 
     sphinx_cmd = [
         sphinx_bin,
@@ -201,11 +261,13 @@ def _build_pdf_variant(
     build_root: Path,
     sphinx_bin: str,
     make_bin: str,
-    extra_defines: dict[str, str],
+    extra_defines: Mapping[str, str],
     runner: CommandRunner,
     commands: list[list[str]],
+    env: Mapping[str, str] | None = None,
+    target_pdf: Path | None = None,
 ) -> Path:
-    latex_dir, final_pdf, sphinx_cmd, make_cmd = _plan_pdf_steps(
+    latex_dir, default_pdf, sphinx_cmd, make_cmd = _plan_pdf_steps(
         config,
         scheme=scheme,
         build_root=build_root,
@@ -213,14 +275,15 @@ def _build_pdf_variant(
         make_bin=make_bin,
         extra_defines=extra_defines,
     )
+    final_pdf = target_pdf if target_pdf is not None else default_pdf
     latex_dir.mkdir(parents=True, exist_ok=True)
     final_pdf.parent.mkdir(parents=True, exist_ok=True)
 
     commands.append(sphinx_cmd)
-    runner(sphinx_cmd, config.project_root)
+    invoke_runner(runner, sphinx_cmd, config.project_root, env=env)
 
     commands.append(make_cmd)
-    runner(make_cmd, config.project_root)
+    invoke_runner(runner, make_cmd, config.project_root, env=env)
 
     produced_pdf = _find_built_latex_pdf(latex_dir, config.project.latex_name)
     if produced_pdf.resolve() != final_pdf.resolve():
@@ -234,7 +297,8 @@ def _plan_html_cmd(
     html_dir: Path,
     doctrees_dir: Path,
     sphinx_bin: str,
-    extra_defines: dict[str, str],
+    extra_defines: Mapping[str, str],
+    html_theme: str | None = None,
 ) -> list[str]:
     cmd = [
         sphinx_bin,
@@ -243,12 +307,122 @@ def _plan_html_cmd(
         "-d",
         str(doctrees_dir),
     ]
-    if config.html.theme:
-        cmd.extend(["-D", f"html_theme={config.html.theme}"])
+    selected_theme = config.html.theme if html_theme is None else html_theme
+    if selected_theme:
+        cmd.extend(["-D", f"html_theme={selected_theme}"])
     for key, value in sorted(extra_defines.items()):
         cmd.extend(["-D", f"{key}={value}"])
     cmd.extend([str(config.source_path), str(html_dir)])
     return cmd
+
+
+def _find_built_epub(epub_build_dir: Path, expected_name: str) -> Path:
+    stem_name = expected_name if expected_name.endswith(".epub") else f"{expected_name}.epub"
+    expected = epub_build_dir / stem_name
+    if expected.is_file():
+        return expected
+    candidates = sorted(epub_build_dir.glob("*.epub"))
+    if len(candidates) == 1:
+        return candidates[0]
+    raise BuildError(
+        f"Expected EPUB '{expected.name}' in {epub_build_dir}, found: {[c.name for c in candidates]}"
+    )
+
+
+def verify_epub_archive(epub_path: Path, *, required_entries: Sequence[str] = ()) -> int:
+    """Validate ZIP structure, required entries, and XML well-formedness in an EPUB archive."""
+    if not epub_path.is_file():
+        raise BuildError(f"Expected EPUB archive not found: {epub_path}")
+    validated = 0
+    try:
+        with zipfile.ZipFile(epub_path) as zf:
+            names = zf.namelist()
+            name_set = set(names)
+            for req in required_entries:
+                if req not in name_set:
+                    raise BuildError(f"Expected entry '{req}' not found in {epub_path}")
+            for name in names:
+                if name.endswith(_EPUB_XML_EXTENSIONS):
+                    try:
+                        ET.fromstring(zf.read(name))
+                    except ET.ParseError as exc:
+                        raise BuildError(
+                            f"Malformed XML in EPUB entry '{name}' ({epub_path}): {exc}"
+                        ) from exc
+                    validated += 1
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise BuildError(f"Unable to read EPUB archive {epub_path}: {exc}") from exc
+    return validated
+
+
+def _plan_epub_cmd(
+    config: DoxtrConfig,
+    *,
+    epub_dir: Path,
+    doctrees_dir: Path,
+    sphinx_bin: str,
+    extra_defines: Mapping[str, str],
+    epub_theme: str | None = None,
+) -> list[str]:
+    selected_theme = config.epub.theme if epub_theme is None else epub_theme
+    cmd = [
+        sphinx_bin,
+        "-b",
+        "epub",
+        "-d",
+        str(doctrees_dir),
+        "-D",
+        "doxtr_color_scheme=auto",
+        "-D",
+        "doxtr_dark_mode=0",
+    ]
+    if selected_theme:
+        cmd.extend(["-D", f"epub_theme={selected_theme}"])
+    for key, value in sorted(extra_defines.items()):
+        cmd.extend(["-D", f"{key}={value}"])
+    cmd.extend([str(config.source_path), str(epub_dir)])
+    return cmd
+
+
+def build_epub_artifact(
+    config: DoxtrConfig,
+    *,
+    epub_dir: Path,
+    doctrees_dir: Path,
+    sphinx_bin: str,
+    extra_defines: Mapping[str, str],
+    runner: CommandRunner,
+    commands: list[list[str]],
+    target_epub: Path | None = None,
+    epub_theme: str | None = None,
+    env: Mapping[str, str] | None = None,
+    validate_xml: bool | None = None,
+    required_entries: Sequence[str] = (),
+) -> Path:
+    """Build EPUB3 output with Sphinx, optionally copy to *target_epub*, and validate XML."""
+    epub_dir.mkdir(parents=True, exist_ok=True)
+    epub_cmd = _plan_epub_cmd(
+        config,
+        epub_dir=epub_dir,
+        doctrees_dir=doctrees_dir,
+        sphinx_bin=sphinx_bin,
+        extra_defines=extra_defines,
+        epub_theme=epub_theme,
+    )
+    commands.append(epub_cmd)
+    invoke_runner(runner, epub_cmd, config.project_root, env=env)
+
+    expected_name = config.epub.filename or f"{config.project.latex_name}.epub"
+    built_epub = _find_built_epub(epub_dir, expected_name)
+    final_epub = target_epub if target_epub is not None else epub_dir / expected_name
+    final_epub.parent.mkdir(parents=True, exist_ok=True)
+    if built_epub.resolve() != final_epub.resolve():
+        shutil.copy2(built_epub, final_epub)
+
+    should_validate = config.epub.validate_xml if validate_xml is None else validate_xml
+    if should_validate:
+        verify_epub_archive(final_epub, required_entries=required_entries)
+    return final_epub
 
 
 def _collect_planned_pdfs(
@@ -259,6 +433,27 @@ def _collect_planned_pdfs(
     light_pdf = build_root / "latex" / config.pdf.light_filename if config.pdf.light else None
     dark_pdf = build_root / "latex" / config.pdf.dark_filename if config.pdf.dark else None
     return light_pdf, dark_pdf
+
+
+def _collect_planned_epub(
+    config: DoxtrConfig, build_root: Path, *, mode: str, skip_epub: bool
+) -> Path | None:
+    if skip_epub or not config.epub.enabled:
+        return None
+    epub_dir = build_root / ("epub" if mode == "release" else "epub-test")
+    epub_name = config.epub.filename or f"{config.project.latex_name}.epub"
+    if not epub_name.endswith(".epub"):
+        epub_name = f"{epub_name}.epub"
+    return epub_dir / epub_name
+
+
+def _merge_pdf_defines(
+    base: Mapping[str, str], *, scheme: str, draft_text: str | None
+) -> dict[str, str]:
+    merged = dict(base)
+    if draft_text:
+        merged.update(build_draft_defines(draft_text, scheme=scheme))
+    return merged
 
 
 def _run_pipeline(
@@ -272,12 +467,15 @@ def _run_pipeline(
     html_dir: Path,
     confluence_target: ConfluenceTargetConfig,
     confluence_enabled: bool,
-    pdf_defines: dict[str, str],
-    html_defines: dict[str, str],
-    confluence_defines: dict[str, str],
+    pdf_defines: Mapping[str, str],
+    html_defines: Mapping[str, str],
+    confluence_defines: Mapping[str, str],
+    draft_text: str | None = None,
+    epub_defines: Mapping[str, str] | None = None,
     dry_run: bool,
     skip_pdf: bool,
     skip_html: bool,
+    skip_epub: bool = False,
     runner: CommandRunner,
     output_fn: Callable[[str], None],
     which_fn: WhichFn,
@@ -288,6 +486,9 @@ def _run_pipeline(
     make_bin = "make" if dry_run or not need_pdf else require_binary("make", which_fn=which_fn)
 
     planned_light, planned_dark = _collect_planned_pdfs(config, build_root, skip_pdf=skip_pdf)
+    planned_epub = _collect_planned_epub(config, build_root, mode=mode, skip_epub=skip_epub)
+    epub_enabled = planned_epub is not None
+    epub_extra_defines = epub_defines if epub_defines is not None else html_defines
     commands: list[list[str]] = []
 
     if dry_run:
@@ -298,7 +499,9 @@ def _run_pipeline(
                 build_root=build_root,
                 sphinx_bin=sphinx_bin,
                 make_bin=make_bin,
-                extra_defines=pdf_defines,
+                extra_defines=_merge_pdf_defines(
+                    pdf_defines, scheme="light", draft_text=draft_text
+                ),
             )
             commands.extend([s_cmd, m_cmd])
         if not skip_pdf and config.pdf.dark:
@@ -308,7 +511,7 @@ def _run_pipeline(
                 build_root=build_root,
                 sphinx_bin=sphinx_bin,
                 make_bin=make_bin,
-                extra_defines=pdf_defines,
+                extra_defines=_merge_pdf_defines(pdf_defines, scheme="dark", draft_text=draft_text),
             )
             commands.extend([s_cmd, m_cmd])
         if not skip_html:
@@ -319,6 +522,16 @@ def _run_pipeline(
                     doctrees_dir=build_root / f"doctrees-html-{mode}",
                     sphinx_bin=sphinx_bin,
                     extra_defines=html_defines,
+                )
+            )
+        if planned_epub is not None:
+            commands.append(
+                _plan_epub_cmd(
+                    config,
+                    epub_dir=planned_epub.parent,
+                    doctrees_dir=build_root / f"doctrees-epub-{mode}",
+                    sphinx_bin=sphinx_bin,
+                    extra_defines=epub_extra_defines,
                 )
             )
         if confluence_enabled:
@@ -342,6 +555,7 @@ def _run_pipeline(
             light_pdf=planned_light,
             dark_pdf=planned_dark,
             html_dir=None if skip_html else html_dir,
+            epub_path=planned_epub,
             confluence_dir=build_root / f"confluence-{mode}" if confluence_enabled else None,
             commands=commands,
             dry_run=True,
@@ -358,7 +572,7 @@ def _run_pipeline(
             build_root=build_root,
             sphinx_bin=sphinx_bin,
             make_bin=make_bin,
-            extra_defines=pdf_defines,
+            extra_defines=_merge_pdf_defines(pdf_defines, scheme="light", draft_text=draft_text),
             runner=runner,
             commands=commands,
         )
@@ -371,7 +585,7 @@ def _run_pipeline(
             build_root=build_root,
             sphinx_bin=sphinx_bin,
             make_bin=make_bin,
-            extra_defines=pdf_defines,
+            extra_defines=_merge_pdf_defines(pdf_defines, scheme="dark", draft_text=draft_text),
             runner=runner,
             commands=commands,
         )
@@ -390,7 +604,7 @@ def _run_pipeline(
             extra_defines=html_defines,
         )
         commands.append(html_cmd)
-        runner(html_cmd, config.project_root)
+        invoke_runner(runner, html_cmd, config.project_root)
         built_html_dir = html_dir
 
         if built_pdfs and config.pdf.copy_to_html_downloads:
@@ -404,6 +618,19 @@ def _run_pipeline(
                 commit_sha=meta.commit_sha,
                 built_at=meta.utc_timestamp,
             )
+
+    built_epub_path: Path | None = None
+    if epub_enabled and planned_epub is not None:
+        built_epub_path = build_epub_artifact(
+            config,
+            epub_dir=planned_epub.parent,
+            doctrees_dir=build_root / f"doctrees-epub-{mode}",
+            target_epub=planned_epub,
+            sphinx_bin=sphinx_bin,
+            extra_defines=epub_extra_defines,
+            runner=runner,
+            commands=commands,
+        )
 
     confluence_dir: Path | None = None
     uploaded_attachments: list[str] = []
@@ -419,7 +646,7 @@ def _run_pipeline(
             sphinx_build=sphinx_bin,
         )
         commands.append(conf_cmd)
-        runner(conf_cmd, config.project_root)
+        invoke_runner(runner, conf_cmd, config.project_root)
 
         if confluence_target.attach_pdfs and built_pdfs:
             uploaded = upload_confluence_attachments(
@@ -437,6 +664,7 @@ def _run_pipeline(
         light_pdf=light_pdf,
         dark_pdf=dark_pdf,
         html_dir=built_html_dir,
+        epub_path=built_epub_path,
         manifest_path=manifest_path,
         bundled_pdfs=bundled_pdfs,
         confluence_dir=confluence_dir,
@@ -452,6 +680,7 @@ def run_release(
     dry_run: bool = False,
     skip_pdf: bool = False,
     skip_html: bool = False,
+    skip_epub: bool = False,
     skip_confluence: bool = False,
     output_dir: Path | None = None,
     runner: CommandRunner = default_runner,
@@ -469,6 +698,7 @@ def run_release(
     confluence_enabled = confluence_target.enabled and not skip_confluence
 
     planned_light, planned_dark = _collect_planned_pdfs(config, build_root, skip_pdf=skip_pdf)
+    planned_epub = _collect_planned_epub(config, build_root, mode="release", skip_epub=skip_epub)
     attachment_names = [p.name for p in (planned_light, planned_dark) if p is not None]
     downloads_dir = (
         html_dir / config.html.downloads_subdir
@@ -485,6 +715,7 @@ def run_release(
         light_pdf=planned_light,
         dark_pdf=planned_dark,
         html_dir=None if skip_html else html_dir,
+        epub_path=planned_epub,
         downloads_dir=downloads_dir,
         confluence_enabled=confluence_enabled,
         confluence_server_url=confluence_target.server_url,
@@ -518,9 +749,11 @@ def run_release(
         pdf_defines=defines,
         html_defines=defines,
         confluence_defines=defines,
+        epub_defines=defines,
         dry_run=dry_run,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
+        skip_epub=skip_epub,
         runner=runner,
         output_fn=output_fn,
         which_fn=which_fn,
@@ -534,6 +767,7 @@ def run_test(
     dry_run: bool = False,
     skip_pdf: bool = False,
     skip_html: bool = False,
+    skip_epub: bool = False,
     skip_confluence: bool = False,
     enable_confluence: bool = False,
     watermark: str | None = None,
@@ -558,14 +792,16 @@ def run_test(
         "release": detailed_stamp,
         "version": short_version,
     }
-    if watermark:
-        pdf_defines["doxtr_watermark"] = watermark
-        pdf_defines["doxtr_draft.text"] = watermark
 
     html_defines = {
         "release": detailed_stamp,
         "version": short_version,
         "html_theme_options.announcement_banner": f"TEST VERSION ({detailed_stamp}) — For Review Only",
+    }
+
+    epub_defines = {
+        "release": detailed_stamp,
+        "version": short_version,
     }
 
     confluence_defines = {
@@ -586,9 +822,12 @@ def run_test(
         pdf_defines=pdf_defines,
         html_defines=html_defines,
         confluence_defines=confluence_defines,
+        draft_text=watermark,
+        epub_defines=epub_defines,
         dry_run=dry_run,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
+        skip_epub=skip_epub,
         runner=runner,
         output_fn=output_fn,
         which_fn=which_fn,

@@ -24,6 +24,7 @@ class ReleaseSummary:
     light_pdf: Path | None = None
     dark_pdf: Path | None = None
     html_dir: Path | None = None
+    epub_path: Path | None = None
     downloads_dir: Path | None = None
     confluence_enabled: bool = False
     confluence_server_url: str = ""
@@ -46,6 +47,8 @@ def format_release_summary(summary: ReleaseSummary) -> str:
     lines.append(f"Light PDF:  {summary.light_pdf if summary.light_pdf else '(skipped)'}")
     lines.append(f"Dark PDF:   {summary.dark_pdf if summary.dark_pdf else '(skipped)'}")
     lines.append(f"HTML Root:  {summary.html_dir if summary.html_dir else '(skipped)'}")
+    if summary.epub_path is not None:
+        lines.append(f"EPUB:       {summary.epub_path}")
     lines.append(f"Downloads:  {summary.downloads_dir if summary.downloads_dir else '(disabled)'}")
 
     if summary.confluence_enabled:

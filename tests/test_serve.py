@@ -39,6 +39,11 @@ def _create_html_fixture(root: Path) -> tuple[Path, Path]:
         '[{"title":"Home"}]', encoding="utf-8"
     )
     (doc_root / "_static" / "downloads" / "doxtr-light.pdf").write_bytes(b"%PDF-1.4 sample")
+    (doc_root / "page.xhtml").write_text(
+        "<?xml version='1.0'?><html xmlns='http://www.w3.org/1999/xhtml'><body><p>EPUB</p></body></html>",
+        encoding="utf-8",
+    )
+    (doc_root / "sample.xml").write_text("<root><item>1</item></root>", encoding="utf-8")
 
     versions = root / "versions"
     for ver in ("v0.1", "v0.2", "test"):
@@ -177,6 +182,16 @@ def test_python_preview_server_http_endpoints(tmp_path: Path) -> None:
 
         r_traversal = requests.get(f"{base}/../secret", timeout=5)
         assert r_traversal.status_code in {403, 404}
+
+        r_xhtml = requests.get(f"{base}/page.xhtml", timeout=5)
+        assert r_xhtml.status_code == 200
+        assert r_xhtml.headers["Content-Type"].startswith("application/xhtml+xml")
+        assert "doxtr-version-bar" not in r_xhtml.text
+        assert "__doxtr_reload" not in r_xhtml.text
+
+        r_xml = requests.get(f"{base}/sample.xml", timeout=5)
+        assert r_xml.status_code == 200
+        assert r_xml.headers["Content-Type"].startswith("application/xml")
     finally:
         server.stop()
 

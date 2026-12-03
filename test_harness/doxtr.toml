@@ -16,6 +16,16 @@ light_filename = "doxtr-light.pdf"
 dark_filename = "doxtr-dark.pdf"
 copy_to_html_downloads = true
 
+[epub]
+enabled = true
+theme = ""
+filename = "doxtr.epub"
+validate_xml = true
+
+[preview]
+page = "index"
+pdf_markers = ["Harness Overview"]
+
 [confluence.release]
 enabled = false
 space_key = "DOCS"
