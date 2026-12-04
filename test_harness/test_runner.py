@@ -43,7 +43,28 @@ def main() -> int:
         check=True,
     )
 
-    print("=== 3. doxtr test (light PDF + dark PDF + EPUB + HTML + PDF bundle) ===")
+    print("=== 2b. doxtr build --clean --verify & doxtr verify ===")
+    subprocess.run(
+        [
+            *cmd_prefix,
+            "build",
+            "--project-dir",
+            str(harness_dir),
+            "--clean",
+            "--verify",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [*cmd_prefix, "verify", "--project-dir", str(harness_dir)],
+        check=True,
+    )
+    build_manifest = build_dir / "html" / "_static" / "downloads" / "artifacts.json"
+    assert build_manifest.is_file()
+    assert json.loads(build_manifest.read_text(encoding="utf-8"))["mode"] == "build"
+    assert (build_dir / "html" / ".nojekyll").exists()
+
+    print("=== 3. doxtr test (light PDF + dark PDF + EPUB + HTML + bundle) ===")
     subprocess.run(
         [
             *cmd_prefix,
@@ -83,11 +104,11 @@ def main() -> int:
     manifest_file = downloads_dir / "artifacts.json"
     assert manifest_file.is_file()
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    assert len(manifest["files"]) == 2
+    assert len(manifest["files"]) == 3
     for entry in manifest["files"]:
-        pdf_path = html_test / entry["path"]
-        assert pdf_path.is_file()
-        assert entry["sha256"] == hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        artifact_path = html_test / entry["path"]
+        assert artifact_path.is_file()
+        assert entry["sha256"] == hashlib.sha256(artifact_path.read_bytes()).hexdigest()
 
     versions_dir = build_dir / "versions"
     (versions_dir / "test").mkdir(parents=True, exist_ok=True)
@@ -135,6 +156,7 @@ def main() -> int:
         assert (
             requests.get(f"{base}/_static/downloads/doxtr-dark.pdf", timeout=5).status_code == 200
         )
+        assert requests.get(f"{base}/_static/downloads/doxtr.epub", timeout=5).status_code == 200
         assert (
             requests.get(f"{base}/versions.json", timeout=5).json()["versions"][0]["name"] == "test"
         )
@@ -173,7 +195,9 @@ def main() -> int:
         previews_dir / "harness-preview-epub-dark.png",
     ]
     for artifact in expected_preview_files:
-        assert artifact.is_file() and artifact.stat().st_size > 500, f"Missing preview artifact: {artifact}"
+        assert artifact.is_file() and artifact.stat().st_size > 500, (
+            f"Missing preview artifact: {artifact}"
+        )
 
     print("=== ALL HARNESS CHECKS PASSED ===")
     return 0

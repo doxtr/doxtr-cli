@@ -2,6 +2,14 @@
 
 All notable changes to `doxtr-cli` are documented in this file.
 
+## [0.3.0] - 2026-12-04
+
+### Added
+- **`doxtr build` & `doxtr clean` Subcommands (`cli.py`, `builders.py`)**: Added first-class non-interactive build and safe clean workflows (`doxtr build [TARGETS...]`) replacing custom Sphinx `Makefile` targets. Supports full-site builds, granular targets (`html`, `pdf`, `pdf-light`, `pdf-dark`, `epub`, `epub-auto`, `epub-light`, `epub-dark`, `bundle`, `site`, `all`), arbitrary `--builder` extensions (e.g. `hugo`, `asciidoc`, `linkcheck`), `-D NAME=VALUE` Sphinx defines, `--clean`, `--verify`, and `--nojekyll/--no-nojekyll`.
+- **Multi-Variant EPUB3 Builds & Unified Download Bundling (`config.py`, `builders.py`)**: Extended `[epub]` config with `auto`, `light`, `dark`, `light_filename`, `dark_filename`, and `copy_to_html_downloads`; `_run_pipeline` builds all enabled EPUB3 scheme variants cleanly in isolated build/doctree directories and `doxtr bundle` / `bundle_downloads()` bundles both PDFs and EPUB3 archives into HTML downloads with `.nojekyll` and SHA-256 `artifacts.json`.
+- **`doxtr verify` Post-Build Verification (`verify.py`, `config.py`)**: Added `[verify]` configuration and `verify_build()` checking required HTML pages, `.nojekyll`, CSS `@font-face` font URLs & disk files, PDF `%PDF-` headers, EPUB3 ZIP/XML well-formedness & embedded web fonts, and `artifacts.json` SHA-256 integrity.
+- **Unattended CI & Container Support (`cli.py`, `builders.py`, `git_meta.py`)**: Added `--yes`, `--clean`, `--verify`, and `-D` to `doxtr release` and `doxtr test`; hardened `git_meta.py` with `git -c safe.directory=*` and `GITHUB_SHA`/`GITHUB_REF_NAME` environment fallbacks for containerized CI runners.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

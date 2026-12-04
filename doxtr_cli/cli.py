@@ -10,12 +10,32 @@ from typing import Any
 import click
 
 from . import __version__
-from .builders import run_release, run_test
+from .builders import (
+    clean_build_dir,
+    run_build,
+    run_bundle,
+    run_release,
+    run_test,
+)
 from .config import load_config
-from .errors import EXIT_INTERRUPTED, DoxtrError
+from .errors import EXIT_INTERRUPTED, ConfigError, DoxtrError
 from .git_meta import collect_git_metadata, format_test_stamp, resolve_release_version
 from .preview import run_preview
 from .server import discover_versions, resolve_default_doc_root, serve_documentation
+from .verify import verify_build
+
+
+def _parse_defines(defines: tuple[str, ...]) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in defines:
+        if "=" not in item:
+            raise ConfigError(f"Invalid -D/--define value '{item}': expected NAME=VALUE.")
+        key, value = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ConfigError(f"Invalid -D/--define value '{item}': empty setting name.")
+        parsed[key] = value
+    return parsed
 
 
 class DoxtrGroup(click.Group):
@@ -35,7 +55,7 @@ class DoxtrGroup(click.Group):
 @click.group(cls=DoxtrGroup)
 @click.version_option(version=__version__, prog_name="doxtr")
 def cli() -> None:
-    """Doxtr command-line tool for releasing, testing, and serving Sphinx documentation."""
+    """Doxtr command-line tool for building, releasing, testing, verifying, and serving Sphinx docs."""
 
 
 @cli.command()
@@ -63,6 +83,7 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
     stamp = format_test_stamp(meta, base_version=version)
     default_doc = resolve_default_doc_root(cfg)
     versions = discover_versions(cfg.versions_path)
+    epub_variants = list(cfg.enabled_epub_variants())
 
     payload = {
         "project": {
@@ -74,8 +95,11 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
             "source_dir": str(cfg.source_path),
             "build_dir": str(cfg.build_path),
             "html_theme": cfg.html.theme,
+            "html_nojekyll": cfg.html.nojekyll,
             "epub_enabled": cfg.epub.enabled,
             "epub_theme": cfg.epub.theme,
+            "epub_variants": epub_variants,
+            "epub_copy_to_html_downloads": cfg.epub.copy_to_html_downloads,
             "preview_page": cfg.preview.page,
             "default_doc_root": str(default_doc),
             "versions": versions,
@@ -100,9 +124,278 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
     click.echo(f"Git Commit:    {meta.short_sha} ({meta.branch}, dirty={meta.dirty})")
     click.echo(f"Source Dir:    {cfg.source_path}")
     click.echo(f"Build Dir:     {cfg.build_path}")
-    click.echo(f"HTML Theme:    {cfg.html.theme}")
+    click.echo(f"HTML Theme:    {cfg.html.theme} (nojekyll={cfg.html.nojekyll})")
     if cfg.epub.enabled:
-        click.echo(f"EPUB Theme:    {cfg.epub.theme or '(default)'}")
+        variants_label = ", ".join(epub_variants) if epub_variants else "none"
+        click.echo(f"EPUB Theme:    {cfg.epub.theme or '(default)'} (variants: {variants_label})")
+
+
+@cli.command()
+@click.argument("targets", nargs=-1)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to doxtr.toml.",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Documentation project root.",
+)
+@click.option(
+    "--builder",
+    "builders",
+    multiple=True,
+    help="Additional Sphinx builder(s) to run (e.g. hugo, asciidoc, linkcheck).",
+)
+@click.option(
+    "-D",
+    "--define",
+    "defines",
+    multiple=True,
+    help="Override Sphinx configuration value (NAME=VALUE).",
+)
+@click.option("--clean", is_flag=True, help="Remove the build directory before building.")
+@click.option(
+    "--verify",
+    is_flag=True,
+    help="Verify built HTML, bundled fonts, PDFs, EPUB XML, and downloads manifest.",
+)
+@click.option("--skip-html", is_flag=True, help="Skip building HTML output.")
+@click.option("--skip-pdf", is_flag=True, help="Skip building light/dark PDFs.")
+@click.option("--skip-epub", is_flag=True, help="Skip building EPUB3 outputs.")
+@click.option("--skip-bundle", is_flag=True, help="Skip copying PDFs/EPUBs into HTML downloads.")
+@click.option(
+    "--nojekyll/--no-nojekyll",
+    default=None,
+    help="Override html.nojekyll marker file creation.",
+)
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override build output directory.",
+)
+@click.option("--dry-run", is_flag=True, help="Print planned build steps without executing.")
+def build(
+    targets: tuple[str, ...],
+    config_path: Path | None,
+    project_dir: Path | None,
+    builders: tuple[str, ...],
+    defines: tuple[str, ...],
+    clean: bool,
+    verify: bool,
+    skip_html: bool,
+    skip_pdf: bool,
+    skip_epub: bool,
+    skip_bundle: bool,
+    nojekyll: bool | None,
+    output_dir: Path | None,
+    dry_run: bool,
+) -> None:
+    """Build site targets (default: all configured HTML, PDFs, EPUBs, and downloads bundle)."""
+    cfg = load_config(
+        project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
+    )
+    parsed_defines = _parse_defines(defines)
+    report = run_build(
+        cfg,
+        targets=targets,
+        builders=builders,
+        defines=parsed_defines,
+        clean=clean,
+        dry_run=dry_run,
+        skip_pdf=skip_pdf,
+        skip_html=skip_html,
+        skip_epub=skip_epub,
+        skip_bundle=skip_bundle,
+        verify=verify,
+        write_nojekyll=nojekyll,
+        output_dir=output_dir,
+        output_fn=click.echo,
+    )
+    if not dry_run:
+        click.echo(
+            f"Build completed for {cfg.project.name} "
+            f"(html={'yes' if report.html_dir else 'no'}, "
+            f"epubs={len(report.epub_paths)}, "
+            f"bundled={len(report.bundled_artifacts)}, "
+            f"verified={'yes' if report.verified else 'no'})."
+        )
+
+
+@cli.command()
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to doxtr.toml.",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Documentation project root.",
+)
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override build directory to remove.",
+)
+@click.option("--dry-run", is_flag=True, help="Print build directory without deleting it.")
+def clean(
+    config_path: Path | None,
+    project_dir: Path | None,
+    output_dir: Path | None,
+    dry_run: bool,
+) -> None:
+    """Safely remove the resolved Sphinx build directory."""
+    cfg = load_config(
+        project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
+    )
+    clean_build_dir(cfg, output_dir=output_dir, dry_run=dry_run, output_fn=click.echo)
+
+
+@cli.command()
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to doxtr.toml.",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Documentation project root.",
+)
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override build output directory.",
+)
+@click.option(
+    "--html-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override destination HTML directory.",
+)
+@click.option(
+    "--mode",
+    type=click.Choice(["build", "release", "test"]),
+    default="build",
+    show_default=True,
+    help="Artifact source layout mode.",
+)
+@click.option(
+    "--allow-missing",
+    is_flag=True,
+    help="Skip missing PDF/EPUB files instead of failing.",
+)
+@click.option(
+    "--nojekyll/--no-nojekyll",
+    default=None,
+    help="Write or skip .nojekyll in the HTML directory.",
+)
+@click.option("--dry-run", is_flag=True, help="Print planned download bundle without copying.")
+def bundle(
+    config_path: Path | None,
+    project_dir: Path | None,
+    output_dir: Path | None,
+    html_dir: Path | None,
+    mode: str,
+    allow_missing: bool,
+    nojekyll: bool | None,
+    dry_run: bool,
+) -> None:
+    """Bundle built PDF and EPUB3 artifacts into HTML downloads and generate ``artifacts.json``."""
+    cfg = load_config(
+        project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
+    )
+    run_bundle(
+        cfg,
+        output_dir=output_dir,
+        html_dir=html_dir,
+        mode=mode,
+        strict=not allow_missing,
+        write_nojekyll=nojekyll,
+        dry_run=dry_run,
+        output_fn=click.echo,
+    )
+
+
+@cli.command()
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to doxtr.toml.",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Documentation project root.",
+)
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override build directory to verify.",
+)
+@click.option(
+    "--html-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override HTML directory to verify.",
+)
+@click.option(
+    "--mode",
+    type=click.Choice(["build", "release", "test"]),
+    default="build",
+    show_default=True,
+    help="Build output layout mode.",
+)
+@click.option("--skip-html", is_flag=True, help="Skip HTML, .nojekyll, and web-font checks.")
+@click.option("--skip-pdf", is_flag=True, help="Skip PDF verification checks.")
+@click.option("--skip-epub", is_flag=True, help="Skip EPUB XML and font verification checks.")
+@click.option(
+    "--skip-downloads", is_flag=True, help="Skip artifacts.json and SHA-256 verification."
+)
+def verify(
+    config_path: Path | None,
+    project_dir: Path | None,
+    output_dir: Path | None,
+    html_dir: Path | None,
+    mode: str,
+    skip_html: bool,
+    skip_pdf: bool,
+    skip_epub: bool,
+    skip_downloads: bool,
+) -> None:
+    """Verify built HTML, bundled fonts, PDFs, EPUB3 XML, and downloads manifest."""
+    cfg = load_config(
+        project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
+    )
+    verify_build(
+        cfg,
+        build_root=output_dir,
+        html_dir=html_dir,
+        mode=mode,
+        check_html=not skip_html,
+        check_pdf=not skip_pdf,
+        check_epub=not skip_epub,
+        check_downloads=False if skip_downloads else None,
+        output_fn=click.echo,
+    )
 
 
 @cli.command()
@@ -124,6 +417,24 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
     is_flag=True,
     help="Print planned build/publish steps without confirmation or execution.",
 )
+@click.option(
+    "--yes",
+    is_flag=True,
+    help="Skip interactive confirmation gate (for unattended CI pipelines).",
+)
+@click.option("--clean", is_flag=True, help="Remove the build directory before building.")
+@click.option(
+    "--verify",
+    is_flag=True,
+    help="Verify built outputs, bundled fonts, EPUB XML, and downloads manifest.",
+)
+@click.option(
+    "-D",
+    "--define",
+    "defines",
+    multiple=True,
+    help="Override Sphinx configuration value (NAME=VALUE).",
+)
 @click.option("--skip-pdf", is_flag=True, help="Skip building light/dark PDFs.")
 @click.option("--skip-html", is_flag=True, help="Skip building HTML output.")
 @click.option("--skip-epub", is_flag=True, help="Skip building EPUB output.")
@@ -140,17 +451,26 @@ def release(
     config_path: Path | None,
     project_dir: Path | None,
     dry_run: bool,
+    yes: bool,
+    clean: bool,
+    verify: bool,
+    defines: tuple[str, ...],
     skip_pdf: bool,
     skip_html: bool,
     skip_epub: bool,
     skip_confluence: bool,
     output_dir: Path | None,
 ) -> None:
-    """Run production release build & publish (requires literal 'yes' + Enter)."""
+    """Run production release build & publish (requires literal 'yes' + Enter unless --yes)."""
     cfg = load_config(project_dir=project_dir, config_path=config_path)
+    parsed_defines = _parse_defines(defines)
     report = run_release(
         cfg,
         dry_run=dry_run,
+        yes=yes,
+        clean=clean,
+        verify=verify,
+        defines=parsed_defines,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
         skip_epub=skip_epub,
@@ -178,6 +498,19 @@ def release(
     help="Documentation project root.",
 )
 @click.option("--dry-run", is_flag=True, help="Print planned test build steps without executing.")
+@click.option("--clean", is_flag=True, help="Remove the build directory before building.")
+@click.option(
+    "--verify",
+    is_flag=True,
+    help="Verify built staging outputs, bundled fonts, EPUB XML, and downloads manifest.",
+)
+@click.option(
+    "-D",
+    "--define",
+    "defines",
+    multiple=True,
+    help="Override Sphinx configuration value (NAME=VALUE).",
+)
 @click.option("--skip-pdf", is_flag=True, help="Skip building light/dark test PDFs.")
 @click.option("--skip-html", is_flag=True, help="Skip building HTML test site.")
 @click.option("--skip-epub", is_flag=True, help="Skip building EPUB test archive.")
@@ -195,6 +528,9 @@ def test(
     config_path: Path | None,
     project_dir: Path | None,
     dry_run: bool,
+    clean: bool,
+    verify: bool,
+    defines: tuple[str, ...],
     skip_pdf: bool,
     skip_html: bool,
     skip_epub: bool,
@@ -206,10 +542,14 @@ def test(
 ) -> None:
     """Build stamped staging HTML/PDFs and optional [confluence.test] preview."""
     cfg = load_config(project_dir=project_dir, config_path=config_path)
+    parsed_defines = _parse_defines(defines)
     wm = watermark_text if watermark_text is not None else ("TEST" if watermark else None)
     report = run_test(
         cfg,
         dry_run=dry_run,
+        clean=clean,
+        verify=verify,
+        defines=parsed_defines,
         skip_pdf=skip_pdf,
         skip_html=skip_html,
         skip_epub=skip_epub,

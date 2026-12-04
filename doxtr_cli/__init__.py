@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
-from .builders import BuildReport, build_draft_defines, run_release, run_test, verify_epub_archive
-from .config import DoxtrConfig, EpubConfig, PreviewConfig, load_config
+from .builders import (
+    BuildReport,
+    build_draft_defines,
+    bundle_downloads,
+    clean_build_dir,
+    run_build,
+    run_bundle,
+    run_release,
+    run_test,
+)
+from .config import DoxtrConfig, EpubConfig, PreviewConfig, VerifyConfig, load_config
 from .errors import (
     EXIT_CONFIG_ERROR,
     EXIT_FAILURE,
@@ -21,8 +30,9 @@ from .preview import PreviewReport, run_preview
 from .prompts import ReleaseSummary, confirm_release
 from .screenshot import capture_page_screenshots, discover_chromium
 from .server import DoxtrPreviewServer
+from .verify import VerifyReport, verify_build, verify_epub_archive
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",
@@ -44,15 +54,22 @@ __all__ = [
     "PreviewConfig",
     "PreviewReport",
     "ReleaseSummary",
+    "VerifyConfig",
+    "VerifyReport",
     "build_draft_defines",
+    "bundle_downloads",
     "capture_page_screenshots",
+    "clean_build_dir",
     "collect_git_metadata",
     "confirm_release",
     "discover_chromium",
     "format_test_stamp",
     "load_config",
+    "run_build",
+    "run_bundle",
     "run_preview",
     "run_release",
     "run_test",
+    "verify_build",
     "verify_epub_archive",
 ]

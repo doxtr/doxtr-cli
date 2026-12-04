@@ -39,6 +39,7 @@ class HtmlConfig:
 
     theme: str = "doxtr_aubergine"
     downloads_subdir: str = "_static/downloads"
+    nojekyll: bool = True
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,26 @@ class EpubConfig:
     enabled: bool = False
     theme: str = ""
     filename: str = ""
+    auto: bool = True
+    light: bool = False
+    dark: bool = False
+    light_filename: str = ""
+    dark_filename: str = ""
+    copy_to_html_downloads: bool = True
     validate_xml: bool = True
+
+
+@dataclass(frozen=True)
+class VerifyConfig:
+    """Post-build verification checks for HTML, PDF, EPUB3, fonts, and downloads."""
+
+    required_html_pages: tuple[str, ...] = ("index.html",)
+    check_html_fonts: bool = True
+    check_epub_xml: bool = True
+    check_epub_fonts: bool = True
+    check_downloads: bool = True
+    min_html_font_urls: int = 0
+    required_fonts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -123,6 +143,7 @@ class DoxtrConfig:
     pdf: PdfConfig = field(default_factory=PdfConfig)
     epub: EpubConfig = field(default_factory=EpubConfig)
     preview: PreviewConfig = field(default_factory=PreviewConfig)
+    verify: VerifyConfig = field(default_factory=VerifyConfig)
     confluence: ConfluenceConfig = field(default_factory=ConfluenceConfig)
     serve: ServeConfig = field(default_factory=ServeConfig)
 
@@ -137,6 +158,37 @@ class DoxtrConfig:
     @property
     def versions_path(self) -> Path:
         return (self.project_root / self.serve.versions_dir).resolve()
+
+    def epub_variant_filename(self, variant: str) -> str:
+        """Resolve the final ``.epub`` filename for an ``auto``, ``light``, or ``dark`` variant."""
+        if variant not in {"auto", "light", "dark"}:
+            raise ConfigError(
+                f"Invalid EPUB variant '{variant}'. Expected 'auto', 'light', or 'dark'."
+            )
+        base = self.epub.filename or f"{self.project.latex_name}.epub"
+        if not base.endswith(".epub"):
+            base = f"{base}.epub"
+        if variant == "auto":
+            return base
+        stem = Path(base).stem
+        explicit = self.epub.light_filename if variant == "light" else self.epub.dark_filename
+        resolved = explicit or f"{stem}-{variant}.epub"
+        if not resolved.endswith(".epub"):
+            resolved = f"{resolved}.epub"
+        return resolved
+
+    def enabled_epub_variants(self) -> tuple[str, ...]:
+        """Return enabled EPUB variants in canonical build order."""
+        if not self.epub.enabled:
+            return ()
+        variants: list[str] = []
+        if self.epub.auto:
+            variants.append("auto")
+        if self.epub.light:
+            variants.append("light")
+        if self.epub.dark:
+            variants.append("dark")
+        return tuple(variants)
 
 
 def expand_env_vars(value: str, env: Mapping[str, str] | None = None) -> str:
@@ -300,6 +352,7 @@ def load_config(
     pdf_tbl = _as_table(raw.get("pdf"), "pdf")
     epub_tbl = _as_table(raw.get("epub"), "epub")
     preview_tbl = _as_table(raw.get("preview"), "preview")
+    verify_tbl = _as_table(raw.get("verify"), "verify")
     conf_tbl = _as_table(raw.get("confluence"), "confluence")
     conf_release_tbl = _as_table(conf_tbl.get("release"), "confluence.release")
     conf_test_tbl = _as_table(conf_tbl.get("test"), "confluence.test")
@@ -318,6 +371,7 @@ def load_config(
         downloads_subdir=_as_str(html_tbl, "downloads_subdir", "_static/downloads", "html").strip(
             "/"
         ),
+        nojekyll=_as_bool(html_tbl, "nojekyll", True, "html"),
     )
 
     pdf = PdfConfig(
@@ -332,6 +386,12 @@ def load_config(
         enabled=_as_bool(epub_tbl, "enabled", False, "epub"),
         theme=_as_str(epub_tbl, "theme", "", "epub"),
         filename=_as_str(epub_tbl, "filename", "", "epub"),
+        auto=_as_bool(epub_tbl, "auto", True, "epub"),
+        light=_as_bool(epub_tbl, "light", False, "epub"),
+        dark=_as_bool(epub_tbl, "dark", False, "epub"),
+        light_filename=_as_str(epub_tbl, "light_filename", "", "epub"),
+        dark_filename=_as_str(epub_tbl, "dark_filename", "", "epub"),
+        copy_to_html_downloads=_as_bool(epub_tbl, "copy_to_html_downloads", True, "epub"),
         validate_xml=_as_bool(epub_tbl, "validate_xml", True, "epub"),
     )
 
@@ -360,6 +420,24 @@ def load_config(
         epub_viewport_width=epub_vw,
         epub_viewport_height=epub_vh,
         device_scale_factor=dpr,
+    )
+
+    min_html_font_urls = _as_int(verify_tbl, "min_html_font_urls", 0, "verify")
+    if min_html_font_urls < 0:
+        raise ConfigError(
+            f"Invalid verify.min_html_font_urls {min_html_font_urls}. Expected a non-negative integer."
+        )
+
+    verify = VerifyConfig(
+        required_html_pages=_as_str_tuple(
+            verify_tbl, "required_html_pages", ("index.html",), "verify"
+        ),
+        check_html_fonts=_as_bool(verify_tbl, "check_html_fonts", True, "verify"),
+        check_epub_xml=_as_bool(verify_tbl, "check_epub_xml", True, "verify"),
+        check_epub_fonts=_as_bool(verify_tbl, "check_epub_fonts", True, "verify"),
+        check_downloads=_as_bool(verify_tbl, "check_downloads", True, "verify"),
+        min_html_font_urls=min_html_font_urls,
+        required_fonts=_as_str_tuple(verify_tbl, "required_fonts", (), "verify"),
     )
 
     confluence = ConfluenceConfig(
@@ -397,6 +475,7 @@ def load_config(
         pdf=pdf,
         epub=epub,
         preview=preview,
+        verify=verify,
         confluence=confluence,
         serve=serve,
     )

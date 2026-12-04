@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +30,7 @@ def _run_git(cwd: Path, args: list[str]) -> tuple[int, str]:
         return 127, ""
     try:
         proc = subprocess.run(
-            [git_bin, *args],
+            [git_bin, "-c", "safe.directory=*", *args],
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -45,26 +47,34 @@ def _strip_v_prefix(tag: str) -> str:
     return tag
 
 
-def collect_git_metadata(cwd: Path, *, now: datetime | None = None) -> GitMetadata:
+def collect_git_metadata(
+    cwd: Path,
+    *,
+    now: datetime | None = None,
+    env: Mapping[str, str] | None = None,
+) -> GitMetadata:
     """Inspect *cwd* for current Git commit, tag, branch, dirty flag, and UTC timestamp."""
     current_time = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
     utc_stamp = current_time.strftime("%Y-%m-%dT%H:%MZ")
+    lookup = env if env is not None else os.environ
+    env_sha = lookup.get("GITHUB_SHA", "").strip()
+    env_branch = lookup.get("GITHUB_REF_NAME", "").strip()
 
     rc_top, _ = _run_git(cwd, ["rev-parse", "--is-inside-work-tree"])
     if rc_top != 0:
         return GitMetadata(
             tag=None,
             latest_tag=None,
-            commit_sha="unknown",
-            short_sha="nogit",
-            branch="unknown",
+            commit_sha=env_sha or "unknown",
+            short_sha=env_sha[:7] if env_sha else "nogit",
+            branch=env_branch or "unknown",
             dirty=False,
             utc_timestamp=utc_stamp,
         )
 
     rc_sha, commit_sha = _run_git(cwd, ["rev-parse", "HEAD"])
     if rc_sha != 0 or not commit_sha:
-        commit_sha = "unknown"
+        commit_sha = env_sha or "unknown"
 
     rc_short, short_sha = _run_git(cwd, ["rev-parse", "--short=7", "HEAD"])
     if rc_short != 0 or not short_sha:
@@ -72,7 +82,7 @@ def collect_git_metadata(cwd: Path, *, now: datetime | None = None) -> GitMetada
 
     rc_branch, branch = _run_git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
     if rc_branch != 0 or not branch:
-        branch = "detached"
+        branch = env_branch or "detached"
 
     rc_tag, exact_tag = _run_git(cwd, ["describe", "--tags", "--exact-match", "HEAD"])
     tag = exact_tag if rc_tag == 0 and exact_tag else None

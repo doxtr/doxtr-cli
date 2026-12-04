@@ -67,9 +67,20 @@ def test_collect_git_metadata_tagged_clean_and_dirty(tmp_path: Path) -> None:
 def test_collect_git_metadata_non_git_fallback(tmp_path: Path) -> None:
     non_git = tmp_path / "plain"
     non_git.mkdir()
-    meta = collect_git_metadata(non_git, now=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc))
+    meta = collect_git_metadata(
+        non_git, now=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc), env={}
+    )
     assert isinstance(meta, GitMetadata)
     assert meta.commit_sha == "unknown"
     assert meta.short_sha == "nogit"
     assert meta.dirty is False
     assert resolve_release_version(meta, fallback="0.9.0") == "0.9.0"
+
+    ci_meta = collect_git_metadata(
+        non_git,
+        now=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
+        env={"GITHUB_SHA": "abcdef1234567890abcdef", "GITHUB_REF_NAME": "main"},
+    )
+    assert ci_meta.commit_sha == "abcdef1234567890abcdef"
+    assert ci_meta.short_sha == "abcdef1"
+    assert ci_meta.branch == "main"
