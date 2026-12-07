@@ -10,7 +10,7 @@ extensions = [
     "doxtr_theme_aubergine",
 ]
 
-html_theme = "doxtr_aubergine"
+html_theme = "doxtr_atlas"
 html_static_path = ["_static"]
 
 latex_documents = [

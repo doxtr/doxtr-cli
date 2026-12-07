@@ -32,7 +32,7 @@ from .screenshot import capture_page_screenshots, discover_chromium
 from .server import DoxtrPreviewServer
 from .verify import VerifyReport, verify_build, verify_epub_archive
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "__version__",

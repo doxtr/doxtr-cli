@@ -20,7 +20,7 @@ build_dir = "build"
 latex_name = "doxtr"
 
 [html]
-theme = "doxtr_aubergine"
+theme = "doxtr_atlas"
 downloads_subdir = "_static/downloads"
 nojekyll = false
 
@@ -33,7 +33,7 @@ copy_to_html_downloads = true
 
 [epub]
 enabled = true
-theme = "doxtr_epub_aubergine"
+theme = "doxtr_epub_atlas"
 filename = "doxtr.epub"
 auto = true
 light = true
@@ -93,11 +93,11 @@ nginx_template = "/workspaces/docs/reactor/default.template"
     assert cfg.project.name == "doxtr-docs"
     assert cfg.source_path == (tmp_path / "source").resolve()
     assert cfg.build_path == (tmp_path / "build").resolve()
-    assert cfg.html.theme == "doxtr_aubergine"
+    assert cfg.html.theme == "doxtr_atlas"
     assert cfg.html.nojekyll is False
     assert cfg.pdf.light_filename == "doxtr-light.pdf"
     assert cfg.epub.enabled is True
-    assert cfg.epub.theme == "doxtr_epub_aubergine"
+    assert cfg.epub.theme == "doxtr_epub_atlas"
     assert cfg.epub.filename == "doxtr.epub"
     assert cfg.epub.auto is True
     assert cfg.epub.light is True

@@ -37,7 +37,7 @@ class ProjectConfig:
 class HtmlConfig:
     """HTML build & download bundling settings."""
 
-    theme: str = "doxtr_aubergine"
+    theme: str = "doxtr_atlas"
     downloads_subdir: str = "_static/downloads"
     nojekyll: bool = True
 
@@ -367,7 +367,7 @@ def load_config(
     )
 
     html = HtmlConfig(
-        theme=_as_str(html_tbl, "theme", "doxtr_aubergine", "html"),
+        theme=_as_str(html_tbl, "theme", "doxtr_atlas", "html"),
         downloads_subdir=_as_str(html_tbl, "downloads_subdir", "_static/downloads", "html").strip(
             "/"
         ),

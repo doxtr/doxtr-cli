@@ -42,7 +42,7 @@ build_dir = "_build"
 latex_name = "demo"
 
 [html]
-theme = "doxtr_aubergine"
+theme = "doxtr_atlas"
 
 [pdf]
 light = true

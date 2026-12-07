@@ -6,7 +6,7 @@ build_dir = "_build"
 latex_name = "doxtr"
 
 [html]
-theme = "doxtr_aubergine"
+theme = "doxtr_atlas"
 downloads_subdir = "_static/downloads"
 
 [pdf]

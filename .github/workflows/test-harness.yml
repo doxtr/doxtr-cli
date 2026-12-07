@@ -38,15 +38,16 @@ jobs:
             bash -c '
               set -euo pipefail
               trap '\''chown -R "${HOST_UID}:${HOST_GID}" /workspaces/docs/test_harness/_build 2>/dev/null || true'\'' EXIT
+              pip uninstall -y doxtr-html-theme-core doxtr-pdf-theme-core doxtr-epub-theme-core doxtr-html-theme-aubergine doxtr-pdf-theme-aubergine doxtr-epub-theme-aubergine 2>/dev/null || true
               pip install --upgrade \
-                "doxtr-theme-core>=0.5.0" \
-                "doxtr-html-theme-core>=0.4.1" \
-                "doxtr-theme-aubergine>=0.1.2" \
-                "doxtr-html-theme-aubergine>=0.4.1" \
-                "doxtr-pdf-theme-core>=2.2.0" \
-                "doxtr-pdf-theme-aubergine>=0.3.1" \
-                "doxtr-epub-theme-core>=0.4.0" \
-                "doxtr-epub-theme-aubergine>=0.3.1"
+                "doxtr-theme-core>=0.6.1" \
+                "doxtr-html-layout-core>=0.1.0" \
+                "doxtr-theme-aubergine>=0.2.0" \
+                "doxtr-html-layout-atlas>=0.1.0" \
+                "doxtr-pdf-layout-core>=0.1.0" \
+                "doxtr-pdf-layout-atlas>=0.1.0" \
+                "doxtr-epub-layout-core>=0.1.0" \
+                "doxtr-epub-layout-atlas>=0.1.0"
               pip install -e "/workspaces/docs[dev,watch]"
               python test_harness/test_runner.py
               python -m pytest tests/ -v --tb=short

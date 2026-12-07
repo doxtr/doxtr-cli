@@ -149,7 +149,7 @@ def build_draft_defines(
     font_size: str = r"\large\bfseries\sffamily",
     color: str | None = None,
 ) -> dict[str, str]:
-    """Build scheme-aware ``-D doxtr_draft.*`` overrides for ``doxtr-pdf-theme-core``."""
+    """Build scheme-aware ``-D doxtr_draft.*`` overrides for ``doxtr-pdf-layout-core``."""
     resolved_color = color or ("#94A3B8" if scheme == "dark" else "#64748B")
     return {
         "doxtr_draft.text": text,
