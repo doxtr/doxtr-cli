@@ -12,6 +12,7 @@ import click
 from . import __version__
 from .builders import (
     clean_build_dir,
+    resolve_slice_context,
     run_build,
     run_bundle,
     run_release,
@@ -179,6 +180,12 @@ def info(config_path: Path | None, project_dir: Path | None, as_json: bool) -> N
     default=None,
     help="Override build output directory.",
 )
+@click.option(
+    "--slice",
+    "slice_ref",
+    default=None,
+    help="Build a curated doxtr-slice profile (name under slices/ or path to .toml).",
+)
 @click.option("--dry-run", is_flag=True, help="Print planned build steps without executing.")
 def build(
     targets: tuple[str, ...],
@@ -194,6 +201,7 @@ def build(
     skip_bundle: bool,
     nojekyll: bool | None,
     output_dir: Path | None,
+    slice_ref: str | None,
     dry_run: bool,
 ) -> None:
     """Build site targets (default: all configured HTML, PDFs, EPUBs, and downloads bundle)."""
@@ -215,6 +223,7 @@ def build(
         verify=verify,
         write_nojekyll=nojekyll,
         output_dir=output_dir,
+        slice_ref=slice_ref,
         output_fn=click.echo,
     )
     if not dry_run:
@@ -247,18 +256,28 @@ def build(
     default=None,
     help="Override build directory to remove.",
 )
+@click.option(
+    "--slice",
+    "slice_ref",
+    default=None,
+    help="Clean only the build directory for the named doxtr-slice profile.",
+)
 @click.option("--dry-run", is_flag=True, help="Print build directory without deleting it.")
 def clean(
     config_path: Path | None,
     project_dir: Path | None,
     output_dir: Path | None,
+    slice_ref: str | None,
     dry_run: bool,
 ) -> None:
     """Safely remove the resolved Sphinx build directory."""
     cfg = load_config(
         project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
     )
-    clean_build_dir(cfg, output_dir=output_dir, dry_run=dry_run, output_fn=click.echo)
+    resolved_out = output_dir
+    if slice_ref is not None and slice_ref.strip() and resolved_out is None:
+        _, resolved_out, _, _ = resolve_slice_context(cfg, slice_ref)
+    clean_build_dir(cfg, output_dir=resolved_out, dry_run=dry_run, output_fn=click.echo)
 
 
 @cli.command()
@@ -585,6 +604,12 @@ def test(
     help="Built HTML directory to serve.",
 )
 @click.option(
+    "--slice",
+    "slice_ref",
+    default=None,
+    help="Serve the built HTML output of a doxtr-slice profile.",
+)
+@click.option(
     "--backend",
     type=click.Choice(["auto", "nginx", "python"]),
     default=None,
@@ -620,6 +645,7 @@ def serve(
     config_path: Path | None,
     project_dir: Path | None,
     doc_dir: Path | None,
+    slice_ref: str | None,
     backend: str | None,
     host: str | None,
     port: int | None,
@@ -633,9 +659,13 @@ def serve(
     cfg = load_config(
         project_dir=project_dir, config_path=config_path, allow_missing=config_path is None
     )
+    resolved_doc_dir = doc_dir
+    if slice_ref is not None and slice_ref.strip() and resolved_doc_dir is None:
+        _, slice_root, _, _ = resolve_slice_context(cfg, slice_ref)
+        resolved_doc_dir = slice_root / "html"
     serve_documentation(
         cfg,
-        doc_dir=doc_dir,
+        doc_dir=resolved_doc_dir,
         backend=backend,
         host=host,
         port=port,

@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -290,6 +290,78 @@ def _find_built_latex_pdf(latex_build_dir: Path, latex_name: str) -> Path:
     )
 
 
+def resolve_slice_context(
+    config: DoxtrConfig,
+    slice_ref: str,
+    *,
+    output_dir: Path | None = None,
+) -> tuple[DoxtrConfig, Path, Path | None, dict[str, str]]:
+    """Resolve a ``doxtr-slice`` profile and adapt *config* & ``build_root``."""
+    try:
+        from doxtr_slice.config import discover_slice_config, load_slice_config
+        from doxtr_slice.exceptions import SliceError
+        from doxtr_slice.sphinx_ext.shim import conf_has_doxtr_slice
+    except ImportError as exc:
+        raise ConfigError(
+            "doxtr-slice is required for --slice builds. Install it with: pip install doxtr-slice"
+        ) from exc
+
+    try:
+        slice_path = discover_slice_config(
+            slice_ref,
+            config.project_root,
+            slices_dir=config.slices.directory,
+        )
+        slice_cfg = load_slice_config(slice_path)
+    except SliceError as exc:
+        raise ConfigError(str(exc)) from exc
+
+    slice_name = slice_cfg.slice.name
+    latex_name = slice_cfg.output.latex_name or slice_name
+    build_root = (
+        output_dir.resolve()
+        if output_dir is not None
+        else (config.build_path / config.slices.build_subdir / slice_name).resolve()
+    )
+
+    adapted = replace(
+        config,
+        project=replace(
+            config.project,
+            name=slice_name,
+            version=slice_cfg.slice.version or config.project.version,
+            latex_name=latex_name,
+        ),
+        html=replace(
+            config.html,
+            theme=slice_cfg.output.html_theme or config.html.theme,
+        ),
+        pdf=replace(
+            config.pdf,
+            light_filename=f"{latex_name}-light.pdf",
+            dark_filename=f"{latex_name}-dark.pdf",
+        ),
+        epub=replace(
+            config.epub,
+            theme=slice_cfg.output.epub_theme or config.epub.theme,
+            filename=f"{latex_name}.epub",
+            light_filename=f"{latex_name}-light.epub",
+            dark_filename=f"{latex_name}-dark.epub",
+        ),
+        verify=replace(
+            config.verify,
+            required_html_pages=("index.html",),
+        ),
+    )
+
+    conf_dir: Path | None = None
+    if not conf_has_doxtr_slice(config.source_path / "conf.py"):
+        conf_dir = (build_root / ".slice-conf").resolve()
+
+    slice_defines = {"slice_config": str(slice_path.resolve())}
+    return adapted, build_root, conf_dir, slice_defines
+
+
 def _plan_pdf_steps(
     config: DoxtrConfig,
     *,
@@ -299,6 +371,7 @@ def _plan_pdf_steps(
     make_bin: str,
     extra_defines: Mapping[str, str],
     out_filename: str | None = None,
+    conf_dir: Path | None = None,
 ) -> tuple[Path, Path, list[str], list[str]]:
     dark_flag = "1" if scheme == "dark" else "0"
     latex_dir = build_root / f"latex-{scheme}"
@@ -314,11 +387,17 @@ def _plan_pdf_steps(
         "latex",
         "-d",
         str(doctrees_dir),
-        "-D",
-        f"doxtr_color_scheme={scheme}",
-        "-D",
-        f"doxtr_dark_mode={dark_flag}",
     ]
+    if conf_dir is not None:
+        sphinx_cmd.extend(["-c", str(conf_dir)])
+    sphinx_cmd.extend(
+        [
+            "-D",
+            f"doxtr_color_scheme={scheme}",
+            "-D",
+            f"doxtr_dark_mode={dark_flag}",
+        ]
+    )
     for key, value in sorted(extra_defines.items()):
         sphinx_cmd.extend(["-D", f"{key}={value}"])
     sphinx_cmd.extend([str(config.source_path), str(latex_dir)])
@@ -345,6 +424,7 @@ def _build_pdf_variant(
     commands: list[list[str]],
     env: Mapping[str, str] | None = None,
     target_pdf: Path | None = None,
+    conf_dir: Path | None = None,
 ) -> Path:
     latex_dir, default_pdf, sphinx_cmd, make_cmd = _plan_pdf_steps(
         config,
@@ -353,6 +433,7 @@ def _build_pdf_variant(
         sphinx_bin=sphinx_bin,
         make_bin=make_bin,
         extra_defines=extra_defines,
+        conf_dir=conf_dir,
     )
     final_pdf = target_pdf if target_pdf is not None else default_pdf
     latex_dir.mkdir(parents=True, exist_ok=True)
@@ -378,6 +459,7 @@ def _plan_html_cmd(
     sphinx_bin: str,
     extra_defines: Mapping[str, str],
     html_theme: str | None = None,
+    conf_dir: Path | None = None,
 ) -> list[str]:
     cmd = [
         sphinx_bin,
@@ -386,6 +468,8 @@ def _plan_html_cmd(
         "-d",
         str(doctrees_dir),
     ]
+    if conf_dir is not None:
+        cmd.extend(["-c", str(conf_dir)])
     selected_theme = config.html.theme if html_theme is None else html_theme
     if selected_theme:
         cmd.extend(["-D", f"html_theme={selected_theme}"])
@@ -418,6 +502,7 @@ def _plan_epub_cmd(
     epub_theme: str | None = None,
     scheme: str = "auto",
     basename: str | None = None,
+    conf_dir: Path | None = None,
 ) -> list[str]:
     if scheme not in {"auto", "light", "dark"}:
         raise ConfigError(f"Invalid EPUB scheme '{scheme}'. Expected 'auto', 'light', or 'dark'.")
@@ -433,11 +518,17 @@ def _plan_epub_cmd(
         "epub",
         "-d",
         str(doctrees_dir),
-        "-D",
-        f"doxtr_color_scheme={scheme}",
-        "-D",
-        f"doxtr_dark_mode={dark_flag}",
     ]
+    if conf_dir is not None:
+        cmd.extend(["-c", str(conf_dir)])
+    cmd.extend(
+        [
+            "-D",
+            f"doxtr_color_scheme={scheme}",
+            "-D",
+            f"doxtr_dark_mode={dark_flag}",
+        ]
+    )
     if selected_theme:
         cmd.extend(["-D", f"epub_theme={selected_theme}"])
     for key, value in sorted(merged_defines.items()):
@@ -463,6 +554,7 @@ def build_epub_artifact(
     env: Mapping[str, str] | None = None,
     validate_xml: bool | None = None,
     required_entries: Sequence[str] = (),
+    conf_dir: Path | None = None,
 ) -> Path:
     """Build EPUB3 output with Sphinx, optionally copy to *target_epub*, and validate XML."""
     epub_dir.mkdir(parents=True, exist_ok=True)
@@ -475,6 +567,7 @@ def build_epub_artifact(
         epub_theme=epub_theme,
         scheme=scheme,
         basename=basename,
+        conf_dir=conf_dir,
     )
     commands.append(epub_cmd)
     invoke_runner(runner, epub_cmd, config.project_root, env=env)
@@ -505,6 +598,7 @@ def _plan_generic_sphinx_cmd(
     doctrees_dir: Path,
     sphinx_bin: str,
     extra_defines: Mapping[str, str],
+    conf_dir: Path | None = None,
 ) -> list[str]:
     cmd = [
         sphinx_bin,
@@ -513,6 +607,8 @@ def _plan_generic_sphinx_cmd(
         "-d",
         str(doctrees_dir),
     ]
+    if conf_dir is not None:
+        cmd.extend(["-c", str(conf_dir)])
     for key, value in sorted(extra_defines.items()):
         cmd.extend(["-D", f"{key}={value}"])
     cmd.extend([str(config.source_path), str(out_dir)])
@@ -613,6 +709,7 @@ def _run_pipeline(
     output_fn: Callable[[str], None],
     which_fn: WhichFn,
     http_session: Any | None,
+    conf_dir: Path | None = None,
 ) -> BuildReport:
     sphinx_bin = "sphinx-build" if dry_run else require_binary("sphinx-build", which_fn=which_fn)
     active_pdf_variants = _resolve_pdf_variants(
@@ -639,6 +736,11 @@ def _run_pipeline(
     if clean:
         clean_build_dir(config, output_dir=build_root, dry_run=dry_run, output_fn=output_fn)
 
+    if conf_dir is not None and not dry_run:
+        from doxtr_slice.sphinx_ext.shim import create_conf_shim
+
+        conf_dir = create_conf_shim(config.source_path, conf_dir)
+
     if dry_run:
         for scheme in active_pdf_variants:
             _, _, s_cmd, m_cmd = _plan_pdf_steps(
@@ -648,6 +750,7 @@ def _run_pipeline(
                 sphinx_bin=sphinx_bin,
                 make_bin=make_bin,
                 extra_defines=_merge_pdf_defines(pdf_defines, scheme=scheme, draft_text=draft_text),
+                conf_dir=conf_dir,
             )
             commands.extend([s_cmd, m_cmd])
         if not skip_html:
@@ -658,6 +761,7 @@ def _run_pipeline(
                     doctrees_dir=build_root / f"doctrees-html-{mode}",
                     sphinx_bin=sphinx_bin,
                     extra_defines=html_defines,
+                    conf_dir=conf_dir,
                 )
             )
         for variant, target_epub in planned_epubs.items():
@@ -675,6 +779,7 @@ def _run_pipeline(
                     extra_defines=epub_extra_defines,
                     scheme=variant,
                     basename=target_epub.stem,
+                    conf_dir=conf_dir,
                 )
             )
         for builder in extra_builders:
@@ -686,6 +791,7 @@ def _run_pipeline(
                     doctrees_dir=build_root / f"doctrees-{builder}",
                     sphinx_bin=sphinx_bin,
                     extra_defines=extra_defs,
+                    conf_dir=conf_dir,
                 )
             )
         if confluence_enabled:
@@ -731,6 +837,7 @@ def _run_pipeline(
             extra_defines=_merge_pdf_defines(pdf_defines, scheme=scheme, draft_text=draft_text),
             runner=runner,
             commands=commands,
+            conf_dir=conf_dir,
         )
         built_pdfs.append((scheme, built_pdf))
         if scheme == "light":
@@ -748,6 +855,7 @@ def _run_pipeline(
             doctrees_dir=build_root / f"doctrees-html-{mode}",
             sphinx_bin=sphinx_bin,
             extra_defines=html_defines,
+            conf_dir=conf_dir,
         )
         commands.append(html_cmd)
         invoke_runner(runner, html_cmd, config.project_root)
@@ -780,6 +888,7 @@ def _run_pipeline(
             expected_filename=target_epub.name,
             runner=runner,
             commands=commands,
+            conf_dir=conf_dir,
         )
         built_epubs[variant] = built_epub
 
@@ -824,6 +933,7 @@ def _run_pipeline(
             doctrees_dir=build_root / f"doctrees-{builder}",
             sphinx_bin=sphinx_bin,
             extra_defines=extra_defs,
+            conf_dir=conf_dir,
         )
         commands.append(cmd)
         invoke_runner(runner, cmd, config.project_root)
@@ -1026,14 +1136,25 @@ def run_build(
     verify: bool = False,
     write_nojekyll: bool | None = None,
     output_dir: Path | None = None,
+    slice_ref: str | None = None,
     runner: CommandRunner = default_runner,
     output_fn: Callable[[str], None] = print,
     which_fn: WhichFn = shutil.which,
 ) -> BuildReport:
     """Execute non-interactive local or CI build pipeline without Confluence publishing."""
+    conf_dir: Path | None = None
+    slice_defines: dict[str, str] = {}
+    if slice_ref is not None and slice_ref.strip():
+        config, build_root, conf_dir, slice_defines = resolve_slice_context(
+            config,
+            slice_ref,
+            output_dir=output_dir,
+        )
+    else:
+        build_root = output_dir.resolve() if output_dir is not None else config.build_path
+
     meta = collect_git_metadata(config.project_root)
     version = resolve_release_version(meta, fallback=config.project.version)
-    build_root = output_dir.resolve() if output_dir is not None else config.build_path
     html_dir = build_root / "html"
 
     bundle_only, pdf_variants, epub_variants, eff_skip_html, eff_skip_bundle = _parse_build_targets(
@@ -1080,7 +1201,7 @@ def run_build(
             verified=verified,
         )
 
-    extra_defines = dict(defines or {})
+    extra_defines = {**dict(defines or {}), **slice_defines}
     return _run_pipeline(
         config,
         mode="build",
@@ -1111,6 +1232,7 @@ def run_build(
         output_fn=output_fn,
         which_fn=which_fn,
         http_session=None,
+        conf_dir=conf_dir,
     )
 
 

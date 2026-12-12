@@ -133,6 +133,14 @@ class ServeConfig:
 
 
 @dataclass(frozen=True)
+class SlicesConfig:
+    """Settings for ``doxtr-slice`` profile discovery and build isolation."""
+
+    directory: str = "slices"
+    build_subdir: str = "slices"
+
+
+@dataclass(frozen=True)
 class DoxtrConfig:
     """Complete resolved configuration for a Doxtr documentation project."""
 
@@ -146,6 +154,7 @@ class DoxtrConfig:
     verify: VerifyConfig = field(default_factory=VerifyConfig)
     confluence: ConfluenceConfig = field(default_factory=ConfluenceConfig)
     serve: ServeConfig = field(default_factory=ServeConfig)
+    slices: SlicesConfig = field(default_factory=SlicesConfig)
 
     @property
     def source_path(self) -> Path:
@@ -357,6 +366,7 @@ def load_config(
     conf_release_tbl = _as_table(conf_tbl.get("release"), "confluence.release")
     conf_test_tbl = _as_table(conf_tbl.get("test"), "confluence.test")
     serve_tbl = _as_table(raw.get("serve"), "serve")
+    slices_tbl = _as_table(raw.get("slices"), "slices")
 
     project = ProjectConfig(
         name=_as_str(project_tbl, "name", base_dir.name or "doxtr-docs", "project"),
@@ -467,6 +477,11 @@ def load_config(
         ),
     )
 
+    slices = SlicesConfig(
+        directory=_as_str(slices_tbl, "directory", "slices", "slices").strip("/") or "slices",
+        build_subdir=_as_str(slices_tbl, "build_subdir", "slices", "slices").strip("/") or "slices",
+    )
+
     return DoxtrConfig(
         project_root=project_root,
         config_path=resolved_path,
@@ -478,6 +493,7 @@ def load_config(
         verify=verify,
         confluence=confluence,
         serve=serve,
+        slices=slices,
     )
 
 

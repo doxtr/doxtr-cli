@@ -7,12 +7,13 @@ from .builders import (
     build_draft_defines,
     bundle_downloads,
     clean_build_dir,
+    resolve_slice_context,
     run_build,
     run_bundle,
     run_release,
     run_test,
 )
-from .config import DoxtrConfig, EpubConfig, PreviewConfig, VerifyConfig, load_config
+from .config import DoxtrConfig, EpubConfig, PreviewConfig, SlicesConfig, VerifyConfig, load_config
 from .errors import (
     EXIT_CONFIG_ERROR,
     EXIT_FAILURE,
@@ -32,7 +33,7 @@ from .screenshot import capture_page_screenshots, discover_chromium
 from .server import DoxtrPreviewServer
 from .verify import VerifyReport, verify_build, verify_epub_archive
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
@@ -54,6 +55,7 @@ __all__ = [
     "PreviewConfig",
     "PreviewReport",
     "ReleaseSummary",
+    "SlicesConfig",
     "VerifyConfig",
     "VerifyReport",
     "build_draft_defines",
@@ -65,6 +67,7 @@ __all__ = [
     "discover_chromium",
     "format_test_stamp",
     "load_config",
+    "resolve_slice_context",
     "run_build",
     "run_bundle",
     "run_preview",

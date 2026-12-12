@@ -2,6 +2,12 @@
 
 All notable changes to `doxtr-cli` are documented in this file.
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Documentation Slicing Integration (`cli.py`, `builders.py`, `config.py`)**: Integrated `doxtr-slice` across `doxtr build --slice <profile|path>`, `doxtr clean --slice <profile|path>`, and `doxtr serve --slice <profile|path>`.
+- **`[slices]` Configuration (`SlicesConfig`) & Context Resolution (`resolve_slice_context`)**: Discovers slice profiles in `slices/` (configurable via `directory` and `build_subdir`), generates isolated `build/slices/<name>` output trees, injects a zero-touch `-c` confdir shim when `doxtr_slice` is absent from `conf.py`, adapts project/PDF/EPUB filenames and verification targets for the slice, and adds the `doxtr-cli[slice]` optional extra (`doxtr-slice>=0.1.0`).
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
